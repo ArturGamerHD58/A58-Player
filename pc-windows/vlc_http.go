@@ -190,6 +190,11 @@ func (s *AppState) ensureVLCRunning() error {
 	pass := s.cfg.VLCHTTPPassword
 	s.mu.RUnlock()
 
+	baseExe := strings.ToLower(strings.TrimSpace(exe))
+	if runtime.GOOS == "windows" && !strings.HasSuffix(baseExe, `\vlc.exe`) && !strings.HasSuffix(baseExe, `/vlc.exe`) && baseExe != "vlc.exe" {
+		return fmt.Errorf("executável bloqueado por segurança: apenas vlc.exe é permitido (%s)", exe)
+	}
+
 	args := []string{
 		"--extraintf=http",
 		"--http-host=127.0.0.1",
