@@ -1,0 +1,466 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *AppState) buildMux() *http.ServeMux {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
+		hostname, _ := os.Hostname()
+		phoneIP, phonePort := s.getAndroidTarget()
+		s.mu.RLock()
+		musicRoot := s.cfg.MusicRoot
+		stopMode := s.cfg.StopMode
+		phoneName := s.discoveredName
+		lastSeen := s.lastSeenUnix
+		s.mu.RUnlock()
+
+		_, rootErr := os.Stat(musicRoot)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"role":           "pc",
+			"name":           hostname,
+			"lanIps":         listLocalLANIPs(),
+			"musicRoot":      musicRoot,
+			"musicRootValid": rootErr == nil,
+			"stopMode":       stopMode,
+			"phoneIp":        phoneIP,
+			"phonePort":      phonePort,
+			"phoneName":      phoneName,
+			"phoneLastSeen":  lastSeen,
+		})
+	})
+
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		st := s.getLocalVLCState()
+		writeJSON(w, http.StatusOK, st)
+	})
+
+	mux.HandleFunc("/api/play", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		var req PlayRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		matched, started, err := s.playOnLocalVLC(req)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"matchedCount": matched,
+			"totalCount":   len(req.Items),
+			"startedFile":  filepath.Base(started),
+		})
+	})
+
+	mux.HandleFunc("/api/stop", func(w http.ResponseWriter, r *http.Request) {
+		mode := r.URL.Query().Get("mode")
+		if r.Body != nil {
+			var sr StopRequest
+			if json.NewDecoder(r.Body).Decode(&sr) == nil && sr.Mode != "" {
+				mode = sr.Mode
+			}
+		}
+		err := s.stopOrPauseLocalVLC(mode)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode})
+	})
+
+	// Pull from Android phone -> play on PC -> pause/close Android VLC
+	mux.HandleFunc("/api/pull", func(w http.ResponseWriter, r *http.Request) {
+		msg, err := s.pullFromPhone()
+		if r.URL.Query().Get("format") == "text" {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if err != nil {
+				_, _ = w.Write([]byte("ERRO: " + err.Error()))
+			} else {
+				_, _ = w.Write([]byte("OK: " + msg))
+			}
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+	})
+
+	// Push from PC -> play on Android phone -> pause/close PC VLC
+	mux.HandleFunc("/api/push", func(w http.ResponseWriter, r *http.Request) {
+		msg, err := s.pushToPhone()
+		if r.URL.Query().Get("format") == "text" {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if err != nil {
+				_, _ = w.Write([]byte("ERRO: " + err.Error()))
+			} else {
+				_, _ = w.Write([]byte("OK: " + msg))
+			}
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+	})
+
+	// Direct in-process Lua extension helper: resolves local files & stops phone so Lua can also load playlist directly
+	mux.HandleFunc("/api/lua/pull", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		phoneState, phoneIP, phonePort, err := s.fetchPhoneState()
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "OK=0\nERROR=%s\n", strings.ReplaceAll(err.Error(), "\n", " "))
+			return
+		}
+		s.mu.RLock()
+		musicRoot := s.cfg.MusicRoot
+		stopMode := s.cfg.StopMode
+		s.mu.RUnlock()
+
+		resolved, targetIdx := resolveItemsToLocalFiles(musicRoot, phoneState.Items, phoneState.CurrentIndex)
+		if len(resolved) == 0 {
+			_, _ = fmt.Fprintf(w, "OK=0\nERROR=Nenhum clipe correspondente encontrado em %s\n", musicRoot)
+			return
+		}
+		// Pause/Close VLC on Android phone
+		_ = s.sendPhoneStop(phoneIP, phonePort, stopMode)
+
+		posSec := phoneState.PositionMs / 1000
+		_, _ = fmt.Fprintf(w, "OK=1\nINDEX=%d\nPOS_SEC=%d\nTITLE=%s\n", targetIdx, posSec, strings.ReplaceAll(phoneState.CurrentTitle, "\n", " "))
+		for _, abs := range resolved {
+			_, _ = fmt.Fprintf(w, "MRL=%s\n", localPathToFileURI(abs))
+		}
+	})
+
+	// Lua push endpoint receiving direct playlist state from VLC Lua memory (works even if VLC HTTP interface wasn't restarted yet!)
+	mux.HandleFunc("/api/lua/push", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			msg, err := s.pushLuaLinesToPhone(string(body))
+			if err != nil {
+				_, _ = fmt.Fprintf(w, "OK=0\nERROR=%s\n", strings.ReplaceAll(err.Error(), "\n", " "))
+				return
+			}
+			s.mu.RLock()
+			stopMode := s.cfg.StopMode
+			s.mu.RUnlock()
+			_, _ = fmt.Fprintf(w, "OK=1\nSTOP_MODE=%s\nMESSAGE=%s\n", stopMode, msg)
+			return
+		}
+		msg, err := s.pushToPhone()
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "OK=0\nERROR=%s\n", strings.ReplaceAll(err.Error(), "\n", " "))
+			return
+		}
+		_, _ = fmt.Fprintf(w, "OK=1\nMESSAGE=%s\n", msg)
+	})
+
+	mux.HandleFunc("/api/lua/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		phoneState, phoneIP, _, err := s.fetchPhoneState()
+		if err != nil {
+			_, _ = fmt.Fprintf(w, "Celular: %s\n", err.Error())
+			return
+		}
+		if !phoneState.HasMedia {
+			_, _ = fmt.Fprintf(w, "Celular conectado (%s) — Nada tocando no VLC do celular agora.\n", phoneIP)
+			return
+		}
+		sec := phoneState.PositionMs / 1000
+		statusWord := "Pausado"
+		if phoneState.Playing {
+			statusWord = "Tocando"
+		}
+		_, _ = fmt.Fprintf(w, "Celular (%s) [%s]: %s (%02d:%02d) — Fila com %d item(ns)\n",
+			phoneIP, statusWord, phoneState.CurrentTitle, sec/60, sec%60, len(phoneState.Items))
+	})
+
+	mux.HandleFunc("/api/peer-state", func(w http.ResponseWriter, r *http.Request) {
+		st, ip, port, err := s.fetchPhoneState()
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error(), "phoneIp": ip, "phonePort": port})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "phoneIp": ip, "phonePort": port, "state": st})
+	})
+
+	mux.HandleFunc("/api/discover", func(w http.ResponseWriter, r *http.Request) {
+		s.broadcastPresence("discover")
+		time.Sleep(350 * time.Millisecond)
+		ip, port := s.getAndroidTarget()
+		s.mu.RLock()
+		name := s.discoveredName
+		s.mu.RUnlock()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "phoneIp": ip, "phonePort": port, "phoneName": name})
+	})
+
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			s.mu.RLock()
+			cfg := s.cfg
+			discIP := s.discoveredPhoneIP
+			discName := s.discoveredName
+			s.mu.RUnlock()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":                true,
+				"config":            cfg,
+				"discoveredPhoneIp": discIP,
+				"discoveredName":    discName,
+				"lanIps":            listLocalLANIPs(),
+			})
+			return
+		}
+		if r.Method == http.MethodPost {
+			var incoming Config
+			if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			s.mu.Lock()
+			if strings.TrimSpace(incoming.MusicRoot) != "" {
+				s.cfg.MusicRoot = strings.TrimSpace(incoming.MusicRoot)
+			}
+			if strings.TrimSpace(incoming.VLCExePath) != "" {
+				s.cfg.VLCExePath = strings.TrimSpace(incoming.VLCExePath)
+			}
+			if incoming.StopMode == "pause" || incoming.StopMode == "close" {
+				s.cfg.StopMode = incoming.StopMode
+			}
+			s.cfg.AndroidIP = strings.TrimSpace(incoming.AndroidIP)
+			if incoming.AndroidPort > 0 {
+				s.cfg.AndroidPort = incoming.AndroidPort
+			}
+			s.mu.Unlock()
+			_ = s.saveConfig()
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			return
+		}
+	})
+
+	mux.HandleFunc("/api/pick-folder", func(w http.ResponseWriter, r *http.Request) {
+		if runtime.GOOS != "windows" {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "Seletor visual disponível apenas no Windows"})
+			return
+		}
+		psScript := `Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Selecione a pasta espelhada A+Musicas'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.SelectedPath }`
+		out, err := exec.Command("powershell", "-NoProfile", "-STA", "-Command", psScript).Output()
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		chosen := strings.TrimSpace(string(out))
+		if chosen == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "cancelled": true})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": chosen})
+	})
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(dashboardHTML))
+	})
+
+	return mux
+}
+
+func (s *AppState) fetchPhoneState() (*PlaybackState, string, int, error) {
+	ip, port := s.getAndroidTarget()
+	if ip == "" {
+		s.broadcastPresence("discover")
+		time.Sleep(400 * time.Millisecond)
+		ip, port = s.getAndroidTarget()
+	}
+	if ip == "" {
+		return nil, "", port, fmt.Errorf("celular não encontrado na rede Wi-Fi (abra o app A+Musicas Sync no celular ou informe o IP dele)")
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://%s:%d/api/state", ip, port))
+	if err != nil {
+		return nil, ip, port, fmt.Errorf("não foi possível conectar ao celular em %s:%d (%v)", ip, port, err)
+	}
+	defer resp.Body.Close()
+	var st PlaybackState
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		return nil, ip, port, err
+	}
+	if !st.OK && st.Error != "" {
+		return nil, ip, port, fmt.Errorf("%s", st.Error)
+	}
+	return &st, ip, port, nil
+}
+
+func (s *AppState) sendPhoneStop(ip string, port int, mode string) error {
+	payload, _ := json.Marshal(StopRequest{Mode: mode})
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	resp, err := client.Post(fmt.Sprintf("http://%s:%d/api/stop", ip, port), "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	return nil
+}
+
+func (s *AppState) pullFromPhone() (string, error) {
+	phoneState, ip, port, err := s.fetchPhoneState()
+	if err != nil {
+		return "", err
+	}
+	if !phoneState.HasMedia || len(phoneState.Items) == 0 {
+		return "", fmt.Errorf("o VLC do celular não está com nenhuma música/clipe aberto no momento")
+	}
+
+	s.mu.RLock()
+	stopMode := s.cfg.StopMode
+	s.mu.RUnlock()
+
+	// Pause/stop phone immediately so sound doesn't overlap
+	_ = s.sendPhoneStop(ip, port, stopMode)
+
+	matched, started, err := s.playOnLocalVLC(PlayRequest{
+		CurrentIndex: phoneState.CurrentIndex,
+		PositionMs:   phoneState.PositionMs,
+		Items:        phoneState.Items,
+	})
+	if err != nil {
+		return "", err
+	}
+	sec := phoneState.PositionMs / 1000
+	return fmt.Sprintf("Tocando %s (%02d:%02d) — %d clipe(s) na fila", filepath.Base(started), sec/60, sec%60, matched), nil
+}
+
+func (s *AppState) pushToPhone() (string, error) {
+	localState := s.getLocalVLCState()
+	if !localState.VLCRunning {
+		return "", fmt.Errorf("o VLC do PC não está aberto")
+	}
+	if !localState.HasMedia || len(localState.Items) == 0 {
+		return "", fmt.Errorf("a fila do VLC do PC está vazia")
+	}
+	return s.sendPlayRequestToPhone(PlayRequest{
+		CurrentIndex: localState.CurrentIndex,
+		PositionMs:   localState.PositionMs,
+		Items:        localState.Items,
+	}, true)
+}
+
+func (s *AppState) pushLuaLinesToPhone(raw string) (string, error) {
+	s.mu.RLock()
+	musicRoot := s.cfg.MusicRoot
+	s.mu.RUnlock()
+
+	var currentIndex int
+	var posMs int64
+	var items []MediaItem
+
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "INDEX=") {
+			_, _ = fmt.Sscanf(strings.TrimPrefix(line, "INDEX="), "%d", &currentIndex)
+		} else if strings.HasPrefix(line, "POS_MS=") {
+			_, _ = fmt.Sscanf(strings.TrimPrefix(line, "POS_MS="), "%d", &posMs)
+		} else if strings.HasPrefix(line, "ITEM=") {
+			parts := strings.SplitN(strings.TrimPrefix(line, "ITEM="), "\t", 2)
+			uri := parts[0]
+			title := ""
+			if len(parts) > 1 {
+				title = parts[1]
+			}
+			items = append(items, extractMediaItemFromURI(uri, title, musicRoot))
+		}
+	}
+	if len(items) == 0 {
+		return "", fmt.Errorf("a fila do VLC do PC está vazia")
+	}
+	// Lua handles pausing/stopping in-process or we also trigger if close mode
+	msg, err := s.sendPlayRequestToPhone(PlayRequest{
+		CurrentIndex: currentIndex,
+		PositionMs:   posMs,
+		Items:        items,
+	}, false)
+	if err != nil {
+		return "", err
+	}
+	s.mu.RLock()
+	stopMode := s.cfg.StopMode
+	s.mu.RUnlock()
+	if stopMode == "close" {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			_ = s.stopOrPauseLocalVLC("close")
+		}()
+	}
+	return msg, nil
+}
+
+func (s *AppState) sendPlayRequestToPhone(req PlayRequest, alsoStopLocal bool) (string, error) {
+	ip, port := s.getAndroidTarget()
+	if ip == "" {
+		s.broadcastPresence("discover")
+		time.Sleep(400 * time.Millisecond)
+		ip, port = s.getAndroidTarget()
+	}
+	if ip == "" {
+		return "", fmt.Errorf("celular não encontrado na rede Wi-Fi (abra o app A+Musicas Sync no celular ou configure o IP)")
+	}
+
+	payload, _ := json.Marshal(req)
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(fmt.Sprintf("http://%s:%d/api/play", ip, port), "application/json", bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("falha ao enviar para o celular (%s:%d): %v", ip, port, err)
+	}
+	defer resp.Body.Close()
+
+	var res struct {
+		OK           bool   `json:"ok"`
+		Error        string `json:"error"`
+		MatchedCount int    `json:"matchedCount"`
+		StartedFile  string `json:"startedFile"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return "", err
+	}
+	if !res.OK {
+		return "", fmt.Errorf("celular respondeu: %s", res.Error)
+	}
+
+	if alsoStopLocal {
+		s.mu.RLock()
+		stopMode := s.cfg.StopMode
+		s.mu.RUnlock()
+		_ = s.stopOrPauseLocalVLC(stopMode)
+	}
+
+	sec := req.PositionMs / 1000
+	return fmt.Sprintf("Enviado p/ celular: %s (%02d:%02d) — %d clipe(s)", res.StartedFile, sec/60, sec%60, res.MatchedCount), nil
+}

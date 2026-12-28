@@ -1,0 +1,51 @@
+====================================================================
+  A+Musicas VLC Sync (Android <-> Windows) — Guia Rápido
+====================================================================
+
+Este kit sincroniza a fila inteira + o segundo exato do clipe atual
+entre o VLC do seu celular Android e o VLC do seu PC Windows, usando
+os arquivos locais da sua pasta espelhada "A+Musicas" (sem streaming!).
+
+--------------------------------------------------------------------
+1. INSTALAÇÃO NO WINDOWS (PC)
+--------------------------------------------------------------------
+1) Extraia este ZIP em qualquer pasta.
+2) Entre na pasta "windows" e dê dois cliques em:
+      Instalar-Windows.bat
+   (Se o Firewall do Windows perguntar, clique em "Permitir acesso").
+3) O instalador faz tudo automaticamente:
+   - Instala o VlcSyncPC.exe para iniciar junto com o Windows.
+   - Ativa a interface de controle interno do VLC (vlcrc).
+   - Instala o plugin Lua dentro do VLC (menu: Exibir > A+Musicas Sync).
+   - Abre o painel web local no navegador (http://127.0.0.1:47820).
+4) No painel, confirme se o caminho da pasta "A+Musicas" foi detectado
+   corretamente (ou clique em "Escolher Pasta...") e escolha se quer
+   apenas Pausar ou Fechar o VLC no outro dispositivo ao transferir.
+
+--------------------------------------------------------------------
+2. INSTALAÇÃO NO ANDROID (CELULAR)
+--------------------------------------------------------------------
+1) Copie o arquivo "AMusicas-VLC-Sync.apk" para o celular e instale.
+   (Permita "Instalar apps desconhecidos" se o Android solicitar).
+2) Abra o app "A+Musicas VLC Sync" e toque nos 2 botões de permissão:
+   - "1. Permitir Acesso à Sessão do VLC": ative o app na lista de
+     Acesso a Notificações (é isso que permite ler a fila e o segundo
+     exato do VLC do celular).
+   - "2. Permitir Acesso aos Arquivos / Notificação": aceite para que
+     o app localize sua pasta A+Musicas.
+3) Confirme o caminho da pasta A+Musicas (detectado automaticamente).
+4) Opcional (muito prático!): puxe a barra de notificações do Android
+   duas vezes, clique no ícone de lápis (editar atalhos) e arraste
+   os botões rápidos "Puxar VLC do PC" e "Enviar p/ VLC PC".
+
+--------------------------------------------------------------------
+3. COMO USAR NO DIA A DIA
+--------------------------------------------------------------------
+- Os dois dispositivos precisam estar no mesmo Wi-Fi (a descoberta
+  do IP é automática; se sua rede bloquear broadcast UDP, basta
+  digitar o IP uma única vez nas configurações).
+- No PC: use o menu "Exibir > A+Musicas Sync" dentro do VLC ou o
+  atalho "A+Musicas VLC Sync" na Área de Trabalho.
+- No Celular: use o app, os botões na notificação fixa ou os
+  botões rápidos (Tiles) na barra de status do Android.
+====================================================================

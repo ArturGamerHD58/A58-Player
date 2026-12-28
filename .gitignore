@@ -1,0 +1,9 @@
+# Build artifacts
+android-app/build/
+*.apk
+*.exe
+*.zip
+
+# Signing keys (never commit)
+*.keystore
+*.jks
