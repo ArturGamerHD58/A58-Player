@@ -35,6 +35,7 @@ public final class LanNode {
     private static volatile boolean started = false;
     private static volatile ServerSocket httpServer;
     private static volatile DatagramSocket udpSocket;
+    private static volatile Thread announcerThread;
 
     private LanNode() {}
 
@@ -45,7 +46,24 @@ public final class LanNode {
 
         new Thread(() -> runHttpServer(appCtx), "AMusicasHttpServer").start();
         new Thread(() -> runUdpListener(appCtx), "AMusicasUdpListener").start();
-        new Thread(() -> runUdpAnnouncer(appCtx), "AMusicasUdpAnnouncer").start();
+        announcerThread = new Thread(() -> runUdpAnnouncer(appCtx), "AMusicasUdpAnnouncer");
+        announcerThread.start();
+    }
+
+    public static synchronized void stopAll() {
+        started = false;
+        try {
+            if (httpServer != null) httpServer.close();
+        } catch (Exception ignored) {}
+        httpServer = null;
+        try {
+            if (udpSocket != null) udpSocket.close();
+        } catch (Exception ignored) {}
+        udpSocket = null;
+        try {
+            if (announcerThread != null) announcerThread.interrupt();
+        } catch (Exception ignored) {}
+        announcerThread = null;
     }
 
     public static void triggerDiscoveryAsync(Context ctx) {
@@ -65,14 +83,31 @@ public final class LanNode {
         }
     }
 
+    private static String readHeaderLine(InputStream in) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        int prev = -1;
+        int b;
+        while ((b = in.read()) != -1) {
+            if (b == '\n') {
+                byte[] arr = baos.toByteArray();
+                int len = arr.length;
+                if (len > 0 && arr[len - 1] == '\r') len--;
+                return new String(arr, 0, len, StandardCharsets.UTF_8);
+            }
+            baos.write(b);
+            prev = b;
+        }
+        if (baos.size() == 0 && prev == -1) return null;
+        return baos.toString("UTF-8");
+    }
+
     private static void handleHttpClient(Context ctx, Socket socket) {
         try (Socket s = socket) {
-            s.setSoTimeout(4000);
+            s.setSoTimeout(6000);
             InputStream in = s.getInputStream();
             OutputStream out = s.getOutputStream();
 
-            BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            String requestLine = br.readLine();
+            String requestLine = readHeaderLine(in);
             if (requestLine == null || requestLine.isEmpty()) return;
 
             String[] parts = requestLine.split(" ");
@@ -83,7 +118,7 @@ public final class LanNode {
 
             int contentLength = 0;
             String line;
-            while ((line = br.readLine()) != null && !line.isEmpty()) {
+            while ((line = readHeaderLine(in)) != null && !line.isEmpty()) {
                 if (line.toLowerCase(Locale.ROOT).startsWith("content-length:")) {
                     try {
                         contentLength = Integer.parseInt(line.substring(15).trim());
@@ -93,14 +128,14 @@ public final class LanNode {
 
             String body = "";
             if (contentLength > 0 && contentLength < 2_000_000) {
-                char[] buf = new char[contentLength];
+                byte[] buf = new byte[contentLength];
                 int read = 0;
                 while (read < contentLength) {
-                    int n = br.read(buf, read, contentLength - read);
+                    int n = in.read(buf, read, contentLength - read);
                     if (n < 0) break;
                     read += n;
                 }
-                body = new String(buf, 0, read);
+                body = new String(buf, 0, read, StandardCharsets.UTF_8);
             }
 
             JSONObject resp = new JSONObject();

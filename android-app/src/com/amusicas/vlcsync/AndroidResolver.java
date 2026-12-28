@@ -97,12 +97,17 @@ public final class AndroidResolver {
         if (!normRoot.isEmpty() && lowerPath.startsWith(lowerRoot + "/")) {
             relPath = localPath.substring(normRoot.length() + 1);
         } else {
-            String marker = "/" + Prefs.FOLDER_MARKER.toLowerCase(Locale.ROOT) + "/";
-            int idx = lowerPath.indexOf(marker);
-            if (idx >= 0) {
-                relPath = localPath.substring(idx + marker.length());
-            } else if (lowerPath.startsWith(Prefs.FOLDER_MARKER.toLowerCase(Locale.ROOT) + "/")) {
-                relPath = localPath.substring(Prefs.FOLDER_MARKER.length() + 1);
+            String[] variants = new String[] { "a + músicas", "a + musicas", "a+músicas", Prefs.FOLDER_MARKER.toLowerCase(Locale.ROOT) };
+            for (String v : variants) {
+                String marker = "/" + v + "/";
+                int idx = lowerPath.indexOf(marker);
+                if (idx >= 0) {
+                    relPath = localPath.substring(idx + marker.length());
+                    break;
+                } else if (lowerPath.startsWith(v + "/")) {
+                    relPath = localPath.substring(v.length() + 1);
+                    break;
+                }
             }
         }
 

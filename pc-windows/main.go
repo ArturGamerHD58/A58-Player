@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"time"
@@ -65,8 +66,20 @@ func main() {
 	}
 
 	addr := fmt.Sprintf("0.0.0.0:%d", port)
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: state.buildMux(),
+	}
+	state.shutdownFn = func() {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			_ = srv.Close()
+			os.Exit(0)
+		}()
+	}
+
 	log.Printf("A+Musicas VLC Sync (PC) rodando em %s (pasta: %s)", addr, state.cfg.MusicRoot)
-	if err := http.ListenAndServe(addr, state.buildMux()); err != nil {
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("falha no servidor HTTP: %v", err)
 	}
 }

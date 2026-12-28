@@ -230,6 +230,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/discover", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		s.broadcastPresence("discover")
 		time.Sleep(350 * time.Millisecond)
 		ip, port := s.getAndroidTarget()
@@ -240,6 +243,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		if r.Method == http.MethodGet {
 			s.mu.RLock()
 			cfg := s.cfg
@@ -261,12 +267,27 @@ func (s *AppState) buildMux() *http.ServeMux {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
+			if strings.TrimSpace(incoming.VLCExePath) != "" {
+				candidate := strings.TrimSpace(incoming.VLCExePath)
+				if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+					candidate = filepath.Join(candidate, "vlc.exe")
+				}
+				lower := strings.ToLower(candidate)
+				if runtime.GOOS == "windows" && !strings.HasSuffix(lower, `\vlc.exe`) && !strings.HasSuffix(lower, `/vlc.exe`) && lower != "vlc.exe" {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "selecione a pasta do VLC (onde existe o vlc.exe)"})
+					return
+				}
+				if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "vlc.exe não encontrado em: " + candidate})
+					return
+				}
+				s.mu.Lock()
+				s.cfg.VLCExePath = candidate
+				s.mu.Unlock()
+			}
 			s.mu.Lock()
 			if strings.TrimSpace(incoming.MusicRoot) != "" {
 				s.cfg.MusicRoot = strings.TrimSpace(incoming.MusicRoot)
-			}
-			if strings.TrimSpace(incoming.VLCExePath) != "" {
-				s.cfg.VLCExePath = strings.TrimSpace(incoming.VLCExePath)
 			}
 			if incoming.StopMode == "pause" || incoming.StopMode == "close" {
 				s.cfg.StopMode = incoming.StopMode
@@ -283,6 +304,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/pick-folder", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		if runtime.GOOS != "windows" {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "Seletor visual disponível apenas no Windows"})
 			return
@@ -301,7 +325,24 @@ func (s *AppState) buildMux() *http.ServeMux {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": chosen})
 	})
 
+	mux.HandleFunc("/api/shutdown", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Serviço encerrado. Tráfego de rede bloqueado."})
+		if s.shutdownFn != nil {
+			s.shutdownFn()
+		}
+	})
+
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(dashboardHTML))
 	})

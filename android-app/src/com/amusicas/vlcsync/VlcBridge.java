@@ -172,64 +172,57 @@ public final class VlcBridge {
         if (targetIndex < 0 || targetIndex >= files.size()) {
             targetIndex = 0;
         }
-        File targetFile = files.get(targetIndex);
-        boolean isVideo = AndroidResolver.isVideoFile(targetFile.getName());
 
-        // Single video clip: try direct MediaStore content:// URI with native position extra
-        if (files.size() == 1 && isVideo) {
-            Uri videoUri = findVideoContentUri(ctx, targetFile);
-            if (videoUri != null) {
-                Intent i = new Intent(Intent.ACTION_VIEW);
-                i.setPackage(VLC_PKG);
-                i.setDataAndType(videoUri, "video/*");
-                i.putExtra("from_start", false);
-                i.putExtra("position", positionMs);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                ctx.startActivity(i);
-                return;
-            }
+        // Stop any existing VLC playback first so VLC replaces the old playlist cleanly
+        MediaController existingCtrl = findVlcController(ctx);
+        if (existingCtrl != null) {
+            try {
+                existingCtrl.getTransportControls().stop();
+                Thread.sleep(200);
+            } catch (Exception ignored) {}
         }
 
-        // Multi-item queue (or fallback): write M3U8 into MediaStore.Downloads so VLC's FileUtils.getUri
+        // Write M3U8 into MediaStore.Downloads so VLC's FileUtils.getUri
         // resolves authority=="media" back to a real file path (avoiding the fd:// bug!)
         Uri m3uUri = writeHandoffM3u8(ctx, files);
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setPackage(VLC_PKG);
         i.setDataAndType(m3uUri, "application/x-mpegURL");
+        i.putExtra("from_start", false);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         ctx.startActivity(i);
 
         final int finalIdx = targetIndex;
         final long finalPosMs = Math.max(0L, positionMs);
-        final boolean finalIsVideo = isVideo;
         final Context appCtx = ctx.getApplicationContext();
 
         new Thread(() -> {
             try {
+                // Give VLC time to parse and load the new M3U8 playlist before reading its queue
+                Thread.sleep(750);
                 long deadline = SystemClock.elapsedRealtime() + 5000L;
                 MediaController ctrl = null;
+                List<MediaSession.QueueItem> q = null;
                 while (SystemClock.elapsedRealtime() < deadline) {
-                    Thread.sleep(180);
                     ctrl = findVlcController(appCtx);
                     if (ctrl != null) {
-                        List<MediaSession.QueueItem> q = ctrl.getQueue();
+                        q = ctrl.getQueue();
                         if (q != null && !q.isEmpty()) {
                             break;
                         }
                     }
+                    Thread.sleep(180);
                 }
-                if (ctrl != null && finalIdx > 0) {
-                    ctrl.getTransportControls().skipToQueueItem(finalIdx);
-                    Thread.sleep(250);
+                if (ctrl != null && q != null && finalIdx > 0 && finalIdx < q.size()) {
+                    long targetQueueId = q.get(finalIdx).getQueueId();
+                    ctrl.getTransportControls().skipToQueueItem(targetQueueId);
+                    Thread.sleep(300);
                 }
-                if (finalIsVideo) {
-                    Intent vid = new Intent();
-                    vid.setComponent(new ComponentName(VLC_PKG, "org.videolan.vlc.gui.video.VideoPlayerActivity"));
-                    vid.putExtra("opened_position", finalIdx);
-                    vid.putExtra("from_start", false);
-                    vid.putExtra("position", finalPosMs);
-                    vid.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    appCtx.startActivity(vid);
+                if (ctrl != null) {
+                    PlaybackState ps0 = ctrl.getPlaybackState();
+                    if (ps0 == null || ps0.getState() != PlaybackState.STATE_PLAYING) {
+                        ctrl.getTransportControls().play();
+                    }
                 }
                 if (finalPosMs > 1000L && ctrl != null) {
                     long seekDeadline = SystemClock.elapsedRealtime() + 4000L;
@@ -267,6 +260,7 @@ public final class VlcBridge {
         StringBuilder sb = new StringBuilder("#EXTM3U\n");
         for (File f : files) {
             sb.append("#EXTINF:-1,").append(f.getName()).append("\n");
+            sb.append("#EXTVLCOPT:no-video\n");
             sb.append(AndroidResolver.fileToVlcUri(f)).append("\n");
         }
         byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);

@@ -15,6 +15,7 @@ public class SyncForegroundService extends Service {
     public static final String ACTION_START = "com.amusicas.vlcsync.START";
     public static final String ACTION_PULL = "com.amusicas.vlcsync.PULL";
     public static final String ACTION_PUSH = "com.amusicas.vlcsync.PUSH";
+    public static final String ACTION_SHUTDOWN = "com.amusicas.vlcsync.SHUTDOWN";
     private static final String CHANNEL_ID = "amusicas_vlcsync_channel";
     private static final int NOTIF_ID = 47822;
 
@@ -44,12 +45,25 @@ public class SyncForegroundService extends Service {
             startForeground(NOTIF_ID, notif);
         }
 
+        if (intent != null && ACTION_SHUTDOWN.equals(intent.getAction())) {
+            Prefs.setKeepService(this, false);
+            LanNode.stopAll();
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && ACTION_PULL.equals(intent.getAction())) {
             LanNode.pullFromPcAsync(this, null);
         } else if (intent != null && ACTION_PUSH.equals(intent.getAction())) {
             LanNode.pushToPcAsync(this, null);
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        LanNode.stopAll();
+        super.onDestroy();
     }
 
     @Override
@@ -82,6 +96,9 @@ public class SyncForegroundService extends Service {
         Intent pushIntent = new Intent(this, SyncForegroundService.class).setAction(ACTION_PUSH);
         PendingIntent pushPi = PendingIntent.getService(this, 2, pushIntent, piFlags);
 
+        Intent shutIntent = new Intent(this, SyncForegroundService.class).setAction(ACTION_SHUTDOWN);
+        PendingIntent shutPi = PendingIntent.getService(this, 3, shutIntent, piFlags);
+
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
@@ -93,6 +110,7 @@ public class SyncForegroundService extends Service {
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(R.drawable.ic_tile_pull, "Puxar do PC", pullPi).build())
                 .addAction(new Notification.Action.Builder(R.drawable.ic_tile_push, "Enviar p/ PC", pushPi).build())
+                .addAction(new Notification.Action.Builder(R.drawable.ic_tile_push, "Desligar", shutPi).build())
                 .build();
     }
 }

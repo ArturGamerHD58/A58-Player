@@ -73,6 +73,7 @@ type AppState struct {
 	discoveredName    string
 	discoveredPort    int
 	lastSeenUnix      int64
+	shutdownFn        func()
 }
 
 func getConfigDir() string {
@@ -85,26 +86,38 @@ func getConfigDir() string {
 	return filepath.Join(home, ".vlc-amusicas-sync")
 }
 
+var folderMarkerVariants = []string{
+	"A + Músicas",
+	"A + Musicas",
+	"A+Músicas",
+	"A+Musicas",
+}
+
 func detectDefaultMusicRoot() string {
 	home, _ := os.UserHomeDir()
-	candidates := []string{
-		filepath.Join(home, FolderMarkerName),
-		filepath.Join(home, "Music", FolderMarkerName),
-		filepath.Join(home, "Músicas", FolderMarkerName),
-		filepath.Join(home, "Videos", FolderMarkerName),
-		filepath.Join(home, "Vídeos", FolderMarkerName),
-		filepath.Join(home, "Desktop", FolderMarkerName),
-		filepath.Join(home, "Downloads", FolderMarkerName),
-		filepath.Join(home, "OneDrive", FolderMarkerName),
-		filepath.Join(home, "OneDrive", "Music", FolderMarkerName),
+	var candidates []string
+	for _, folderName := range folderMarkerVariants {
+		candidates = append(candidates,
+			filepath.Join(home, folderName),
+			filepath.Join(home, "Music", folderName),
+			filepath.Join(home, "Músicas", folderName),
+			filepath.Join(home, "Videos", folderName),
+			filepath.Join(home, "Vídeos", folderName),
+			filepath.Join(home, "Desktop", folderName),
+			filepath.Join(home, "Downloads", folderName),
+			filepath.Join(home, "OneDrive", folderName),
+			filepath.Join(home, "OneDrive", "Music", folderName),
+		)
 	}
 	if runtime.GOOS == "windows" {
 		for _, drive := range []string{"C:\\", "D:\\", "E:\\", "F:\\"} {
-			candidates = append(candidates,
-				filepath.Join(drive, FolderMarkerName),
-				filepath.Join(drive, "Musicas", FolderMarkerName),
-				filepath.Join(drive, "Midia", FolderMarkerName),
-			)
+			for _, folderName := range folderMarkerVariants {
+				candidates = append(candidates,
+					filepath.Join(drive, folderName),
+					filepath.Join(drive, "Musicas", folderName),
+					filepath.Join(drive, "Midia", folderName),
+				)
+			}
 		}
 	}
 	for _, c := range candidates {

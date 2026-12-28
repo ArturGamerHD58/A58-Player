@@ -103,12 +103,17 @@ func extractMediaItemFromURI(rawURI string, fallbackTitle string, musicRoot stri
 	if slashedRoot != "" && strings.HasPrefix(lowerPath, lowerRoot+"/") {
 		relPath = slashedPath[len(slashedRoot)+1:]
 	} else {
-		// Look for "/a+musicas/" anywhere in the path
-		marker := "/" + strings.ToLower(FolderMarkerName) + "/"
-		if idx := strings.Index(lowerPath, marker); idx >= 0 {
-			relPath = slashedPath[idx+len(marker):]
-		} else if strings.HasPrefix(lowerPath, strings.ToLower(FolderMarkerName)+"/") {
-			relPath = slashedPath[len(FolderMarkerName)+1:]
+		// Look for any known A+Musicas / A + Músicas variant anywhere in the path
+		for _, variant := range folderMarkerVariants {
+			lowerVariant := strings.ToLower(variant)
+			marker := "/" + lowerVariant + "/"
+			if idx := strings.Index(lowerPath, marker); idx >= 0 {
+				relPath = slashedPath[idx+len(marker):]
+				break
+			} else if strings.HasPrefix(lowerPath, lowerVariant+"/") {
+				relPath = slashedPath[len(lowerVariant)+1:]
+				break
+			}
 		}
 	}
 

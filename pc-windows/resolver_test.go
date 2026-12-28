@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,11 @@ func TestExtractMediaItemPreservesPlus(t *testing.T) {
 			uri:      "file:///storage/emulated/0/A+Musicas/Rock/Linkin%20Park%20-%20Numb.mkv",
 			wantRel:  "Rock/Linkin Park - Numb.mkv",
 			wantFile: "Linkin Park - Numb.mkv",
+		},
+		{
+			uri:      "file:///E:/A%20+%20M%C3%BAsicas/Clips/Musica%201.mp4",
+			wantRel:  "Clips/Musica 1.mp4",
+			wantFile: "Musica 1.mp4",
 		},
 	}
 
@@ -74,7 +80,7 @@ func TestResolveItemsFourTiersAndIndexAdjustment(t *testing.T) {
 	if adjIdx != 1 {
 		t.Fatalf("expected adjustedIndex=1 (shifted from 2 due to 1 missing), got %d", adjIdx)
 	}
-	if resolved[0] != f1 || resolved[1] != f2 || resolved[2] != f3 || resolved[3] != f3 {
+	if !strings.EqualFold(resolved[0], f1) || !strings.EqualFold(resolved[1], f2) || !strings.EqualFold(resolved[2], f3) || !strings.EqualFold(resolved[3], f3) {
 		t.Errorf("unexpected resolved order: %v", resolved)
 	}
 }

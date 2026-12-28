@@ -92,7 +92,10 @@ const dashboardHTML = `<!DOCTYPE html>
 <div class="container">
   <header>
     <h1>🎬 A+Musicas VLC Sync <span class="badge">PC Windows</span></h1>
-    <div class="meta" id="pcIps">IP do PC: carregando...</div>
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <div class="meta" id="pcIps">IP do PC: carregando...</div>
+      <button class="btn-sec" style="background: var(--red); color:#fff; border:none;" onclick="doShutdown()">⏻ Desligar (Bloquear Rede)</button>
+    </div>
   </header>
 
   <div id="toast" class="toast"></div>
@@ -120,10 +123,18 @@ const dashboardHTML = `<!DOCTYPE html>
   <div class="card">
     <h2>⚙️ Configurações</h2>
     <div class="form-row">
-      <label for="musicRoot">Pasta espelhada A+Musicas no PC</label>
+      <label for="musicRoot">Pasta espelhada de músicas/vídeos no PC</label>
       <div class="input-group">
-        <input type="text" id="musicRoot" placeholder="C:\Users\...\A+Musicas">
-        <button class="btn-sec" onclick="pickFolder()">Escolher Pasta...</button>
+        <input type="text" id="musicRoot" placeholder="E:\A + Músicas">
+        <button class="btn-sec" onclick="pickFolder('musicRoot')">Escolher Pasta...</button>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <label for="vlcExePath">Pasta do VLC no PC (onde fica o vlc.exe)</label>
+      <div class="input-group">
+        <input type="text" id="vlcExePath" placeholder="C:\Program Files\VideoLAN\VLC\vlc.exe">
+        <button class="btn-sec" onclick="pickFolder('vlcExePath')">Escolher Pasta...</button>
       </div>
     </div>
 
@@ -221,6 +232,7 @@ async function loadConfig() {
   const data = await r.json();
   if (!data.ok) return;
   document.getElementById('musicRoot').value = data.config.musicRoot || '';
+  document.getElementById('vlcExePath').value = data.config.vlcExePath || '';
   document.getElementById('stopMode').value = data.config.stopMode || 'pause';
   document.getElementById('androidIp').value = data.config.androidIp || '';
   document.getElementById('pcIps').textContent = 'IP do PC: ' + ((data.lanIps && data.lanIps.length) ? data.lanIps.join(', ') : '127.0.0.1') + ':47820';
@@ -232,6 +244,7 @@ async function loadConfig() {
 async function saveConfig() {
   const payload = {
     musicRoot: document.getElementById('musicRoot').value.trim(),
+    vlcExePath: document.getElementById('vlcExePath').value.trim(),
     stopMode: document.getElementById('stopMode').value,
     androidIp: document.getElementById('androidIp').value.trim()
   };
@@ -241,11 +254,11 @@ async function saveConfig() {
   refreshStatus();
 }
 
-async function pickFolder() {
+async function pickFolder(targetId) {
   const r = await fetch('/api/pick-folder', { method: 'POST' });
   const data = await r.json();
   if (data.ok && data.path) {
-    document.getElementById('musicRoot').value = data.path;
+    document.getElementById(targetId || 'musicRoot').value = data.path;
     saveConfig();
   } else if (data.error) {
     showToast(data.error, true);
@@ -281,9 +294,18 @@ async function doPush() {
   setTimeout(refreshStatus, 600);
 }
 
+async function doShutdown() {
+  if (!confirm('Desligar o VlcSyncPC agora e bloquear qualquer tráfego de rede?')) return;
+  try {
+    await fetch('/api/shutdown', { method: 'POST' });
+  } catch (e) {}
+  clearInterval(pollTimer);
+  showToast('⏻ Serviço encerrado. Nenhuma porta de rede está ativa. Você pode fechar esta aba.', false);
+}
+
 loadConfig();
 refreshStatus();
-setInterval(refreshStatus, 2500);
+const pollTimer = setInterval(refreshStatus, 2500);
 </script>
 </body>
 </html>
