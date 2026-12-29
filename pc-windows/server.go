@@ -325,6 +325,17 @@ func (s *AppState) buildMux() *http.ServeMux {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": chosen})
 	})
 
+	mux.HandleFunc("/api/show-window", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
+		s.mu.RLock()
+		port := s.cfg.ListenPort
+		s.mu.RUnlock()
+		openDashboardWindow(fmt.Sprintf("http://127.0.0.1:%d", port))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
 	mux.HandleFunc("/api/shutdown", func(w http.ResponseWriter, r *http.Request) {
 		if !requireLocalhost(w, r) {
 			return

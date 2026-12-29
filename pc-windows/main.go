@@ -51,17 +51,24 @@ func main() {
 	dashURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 	if isAlreadyRunning(port) {
 		if !*background {
-			openBrowser(dashURL)
+			client := &http.Client{Timeout: 800 * time.Millisecond}
+			resp, err := client.Post(dashURL+"/api/show-window", "application/json", nil)
+			if err == nil {
+				_ = resp.Body.Close()
+			} else {
+				openBrowser(dashURL)
+			}
 		}
 		return
 	}
 
 	state.startUDPDiscovery()
+	state.startTray(dashURL)
 
 	if !*background && runtime.GOOS == "windows" {
 		go func() {
-			time.Sleep(400 * time.Millisecond)
-			openBrowser(dashURL)
+			time.Sleep(350 * time.Millisecond)
+			openDashboardWindow(dashURL)
 		}()
 	}
 
@@ -71,6 +78,7 @@ func main() {
 		Handler: state.buildMux(),
 	}
 	state.shutdownFn = func() {
+		cleanupTray()
 		go func() {
 			time.Sleep(150 * time.Millisecond)
 			_ = srv.Close()
