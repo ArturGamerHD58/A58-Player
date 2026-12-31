@@ -1,0 +1,306 @@
+package com.amusicas.vlcsync.player
+
+import android.content.Context
+import com.amusicas.vlcsync.AndroidResolver
+import com.amusicas.vlcsync.Prefs
+import com.amusicas.vlcsync.data.TelemetrySink
+import com.amusicas.vlcsync.data.db.TrackEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+
+/**
+ * Unified playback router ("PC as speaker" / Spotify Connect style).
+ * Any UI screen calls PlaybackRouter instead of talking directly to LibVLC or HTTP.
+ */
+class PlaybackRouter(
+    context: Context,
+    private val localEngine: LibVlcAudioEngine,
+    private val telemetry: TelemetrySink
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _outputTarget = MutableStateFlow(OutputTarget.PHONE)
+    val outputTarget: StateFlow<OutputTarget> = _outputTarget.asStateFlow()
+
+    private val _pcState = MutableStateFlow(UnifiedPlaybackState(outputTarget = OutputTarget.PC))
+    val pcState: StateFlow<UnifiedPlaybackState> = _pcState.asStateFlow()
+
+    val localState: StateFlow<UnifiedPlaybackState> = localEngine.state
+
+    fun playTracks(tracks: List<TrackEntity>, startIndex: Int = 0, startPosMs: Long = 0L) {
+        if (tracks.isEmpty()) return
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.playQueue(tracks, startIndex, startPosMs)
+            return
+        }
+        scope.launch {
+            sendPlayToPc(tracks, startIndex, startPosMs)
+        }
+    }
+
+    fun togglePlayPause() {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.togglePlayPause()
+        } else {
+            scope.launch {
+                postPc("/api/remote/playpause", "{}")
+                refreshPcState()
+            }
+        }
+    }
+
+    fun next() {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.next()
+        } else {
+            scope.launch {
+                postPc("/api/remote/next", "{}")
+                refreshPcState()
+            }
+        }
+    }
+
+    fun prev() {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.prev()
+        } else {
+            scope.launch {
+                postPc("/api/remote/prev", "{}")
+                refreshPcState()
+            }
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.seekTo(positionMs)
+        } else {
+            scope.launch {
+                val body = JSONObject().put("positionMs", positionMs).toString()
+                postPc("/api/remote/seek", body)
+                refreshPcState()
+            }
+        }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.jumpToIndex(index)
+        } else {
+            scope.launch {
+                val body = JSONObject().put("index", index).toString()
+                postPc("/api/remote/jump", body)
+                refreshPcState()
+            }
+        }
+    }
+
+    fun setShuffle(enabled: Boolean) {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.setShuffle(enabled)
+        } else {
+            scope.launch {
+                val body = JSONObject().put("shuffle", enabled).toString()
+                postPc("/api/remote/mode", body)
+                refreshPcState()
+            }
+        }
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.setRepeatMode(mode)
+        } else {
+            scope.launch {
+                val str = when (mode) {
+                    RepeatMode.OFF -> "off"
+                    RepeatMode.ALL -> "all"
+                    RepeatMode.ONE -> "one"
+                }
+                val body = JSONObject().put("repeat", str).toString()
+                postPc("/api/remote/mode", body)
+                refreshPcState()
+            }
+        }
+    }
+
+    fun setPcVolume(percent: Int) {
+        val clamped = percent.coerceIn(0, 125)
+        scope.launch {
+            val body = JSONObject().put("volume", clamped).toString()
+            postPc("/api/remote/volume", body)
+            _pcState.value = _pcState.value.copy(volume = clamped)
+        }
+    }
+
+    /**
+     * Switches playback output between PHONE and PC while handing off the exact queue & timestamp.
+     */
+    suspend fun switchOutput(target: OutputTarget): Boolean = withContext(Dispatchers.IO) {
+        if (target == _outputTarget.value) return@withContext true
+
+        if (target == OutputTarget.PC) {
+            val s = localEngine.state.value
+            val ok = if (s.queue.isNotEmpty()) {
+                sendPlayToPc(s.queue, s.currentIndex, s.positionMs)
+            } else {
+                true
+            }
+            if (ok) {
+                s.currentTrack?.let {
+                    telemetry.record(it.relPath, "HANDOFF_TO_PC", s.positionMs, s.durationMs, "PC")
+                }
+                localEngine.pause()
+                _outputTarget.value = OutputTarget.PC
+                refreshPcState()
+            }
+            return@withContext ok
+        } else {
+            val stateJson = getPc("/api/state") ?: return@withContext false
+            val itemsArr = stateJson.optJSONArray("items") ?: JSONArray()
+            val idx = stateJson.optInt("currentIndex", 0)
+            val posMs = stateJson.optLong("positionMs", 0L)
+            val root = Prefs.getMusicRoot(appContext)
+            val resolved = AndroidResolver.resolveItems(root, itemsArr, idx)
+            val tracks = resolved.files.map { f ->
+                val rel = f.absolutePath.replace('\\', '/')
+                    .removePrefix(root.replace('\\', '/').trimEnd('/') + "/")
+                TrackEntity(
+                    relPath = rel,
+                    localPath = f.absolutePath,
+                    fileName = f.name,
+                    title = f.name.substringBeforeLast('.', f.name)
+                )
+            }
+            postPc("/api/stop", JSONObject().put("mode", Prefs.getStopMode(appContext)).toString())
+            _outputTarget.value = OutputTarget.PHONE
+            if (tracks.isNotEmpty()) {
+                tracks.getOrNull(resolved.adjustedIndex)?.let {
+                    telemetry.record(it.relPath, "HANDOFF_TO_PHONE", posMs, it.durationMs, "PHONE")
+                }
+                localEngine.playQueue(tracks, resolved.adjustedIndex, posMs)
+            }
+            return@withContext true
+        }
+    }
+
+    suspend fun refreshPcState() = withContext(Dispatchers.IO) {
+        val ip = Prefs.getEffectivePcIp(appContext)
+        if (ip.isEmpty()) {
+            _pcState.value = _pcState.value.copy(pcConnected = false, pcIp = "", errorMessage = "PC não encontrado")
+            return@withContext
+        }
+        val json = getPc("/api/state")
+        if (json == null) {
+            _pcState.value = _pcState.value.copy(pcConnected = false, pcIp = ip, errorMessage = "Sem resposta do PC")
+            return@withContext
+        }
+        val items = parseMediaItems(json.optJSONArray("items") ?: JSONArray())
+        val repeat = when (json.optString("repeatMode", "off")) {
+            "one" -> RepeatMode.ONE
+            "all" -> RepeatMode.ALL
+            else -> RepeatMode.OFF
+        }
+        _pcState.value = UnifiedPlaybackState(
+            outputTarget = OutputTarget.PC,
+            isPlaying = json.optBoolean("playing", false),
+            queue = items,
+            currentIndex = json.optInt("currentIndex", 0),
+            positionMs = json.optLong("positionMs", 0L),
+            durationMs = json.optLong("durationMs", 0L),
+            volume = json.optInt("volume", 100),
+            shuffle = json.optBoolean("shuffle", false),
+            repeatMode = repeat,
+            pcConnected = true,
+            pcIp = ip,
+            errorMessage = null
+        )
+    }
+
+    private fun sendPlayToPc(tracks: List<TrackEntity>, startIndex: Int, startPosMs: Long): Boolean {
+        val items = JSONArray()
+        tracks.forEach { t ->
+            items.put(
+                JSONObject()
+                    .put("relPath", t.relPath)
+                    .put("fileName", t.fileName)
+                    .put("title", t.title)
+            )
+        }
+        val req = JSONObject()
+            .put("currentIndex", startIndex)
+            .put("positionMs", startPosMs)
+            .put("items", items)
+        val res = postPc("/api/play", req.toString()) ?: return false
+        return res.optBoolean("ok", false)
+    }
+
+    private fun parseMediaItems(arr: JSONArray): List<TrackEntity> {
+        val out = mutableListOf<TrackEntity>()
+        val root = Prefs.getMusicRoot(appContext).trimEnd('/', '\\')
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val rel = o.optString("relPath", "")
+            val file = o.optString("fileName", "")
+            val title = o.optString("title", file.substringBeforeLast('.'))
+            out.add(
+                TrackEntity(
+                    relPath = rel.ifBlank { file },
+                    localPath = "$root/${rel.ifBlank { file }}",
+                    fileName = file,
+                    title = title
+                )
+            )
+        }
+        return out
+    }
+
+    private fun getPc(path: String): JSONObject? = httpPc(path, "GET", null)
+
+    private fun postPc(path: String, jsonBody: String): JSONObject? = httpPc(path, "POST", jsonBody)
+
+    private fun httpPc(path: String, method: String, body: String?): JSONObject? {
+        val ip = Prefs.getEffectivePcIp(appContext)
+        if (ip.isEmpty()) return null
+        val port = Prefs.getPcPort(appContext)
+        return try {
+            val conn = (URL("http://$ip:$port$path").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3000
+                readTimeout = 4500
+                requestMethod = method
+            }
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+            }
+            val stream = if (conn.responseCode >= 400) conn.errorStream else conn.inputStream
+            val baos = ByteArrayOutputStream()
+            stream?.use { s ->
+                val buf = ByteArray(4096)
+                while (true) {
+                    val n = s.read(buf)
+                    if (n < 0) break
+                    baos.write(buf, 0, n)
+                }
+            }
+            conn.disconnect()
+            JSONObject(baos.toString("UTF-8"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

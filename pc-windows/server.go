@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -325,6 +326,168 @@ func (s *AppState) buildMux() *http.ServeMux {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": chosen})
 	})
 
+	mux.HandleFunc("/api/remote/playpause", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		if err := s.remotePlayPause(); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/remote/next", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		if err := s.remoteNext(); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/remote/prev", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		if err := s.remotePrev(); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/remote/seek", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		var req struct {
+			PositionMs int64 `json:"positionMs"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := s.remoteSeek(req.PositionMs); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "positionMs": req.PositionMs})
+	})
+
+	mux.HandleFunc("/api/remote/volume", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		var req struct {
+			Volume int `json:"volume"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := s.remoteSetVolume(req.Volume); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "volume": req.Volume})
+	})
+
+	mux.HandleFunc("/api/remote/jump", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		var req struct {
+			Index int `json:"index"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := s.remoteJumpToIndex(req.Index); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "index": req.Index})
+	})
+
+	mux.HandleFunc("/api/remote/mode", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		var req struct {
+			Shuffle *bool  `json:"shuffle"`
+			Repeat  string `json:"repeat"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := s.remoteSetMode(req.Shuffle, req.Repeat); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/library", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.RLock()
+		musicRoot := s.cfg.MusicRoot
+		s.mu.RUnlock()
+
+		type libItem struct {
+			RelPath  string `json:"relPath"`
+			FileName string `json:"fileName"`
+			Title    string `json:"title"`
+			Folder   string `json:"folder"`
+		}
+		var items []libItem
+		info, err := os.Stat(musicRoot)
+		if err == nil && info.IsDir() {
+			_ = filepath.WalkDir(musicRoot, func(path string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil || d.IsDir() {
+					return nil
+				}
+				name := d.Name()
+				if strings.HasPrefix(name, ".") || !isMediaFile(name) {
+					return nil
+				}
+				rel, relErr := filepath.Rel(musicRoot, path)
+				if relErr != nil {
+					return nil
+				}
+				relSlash := filepath.ToSlash(rel)
+				folder := ""
+				if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
+					folder = dir
+				}
+				ext := filepath.Ext(name)
+				items = append(items, libItem{
+					RelPath:  relSlash,
+					FileName: name,
+					Title:    strings.TrimSuffix(name, ext),
+					Folder:   folder,
+				})
+				return nil
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"musicRoot": musicRoot,
+			"count":     len(items),
+			"items":     items,
+		})
+	})
+
 	mux.HandleFunc("/api/show-window", func(w http.ResponseWriter, r *http.Request) {
 		if !requireLocalhost(w, r) {
 			return
@@ -355,6 +518,14 @@ func (s *AppState) buildMux() *http.ServeMux {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if exePath, err := os.Executable(); err == nil {
+			extUI := filepath.Join(filepath.Dir(exePath), "ui.html")
+			if raw, err := os.ReadFile(extUI); err == nil {
+				_, _ = w.Write(raw)
+				return
+			}
+		}
 		_, _ = w.Write([]byte(dashboardHTML))
 	})
 

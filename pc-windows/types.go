@@ -34,6 +34,9 @@ type PlaybackState struct {
 	PositionMs   int64       `json:"positionMs"`
 	DurationMs   int64       `json:"durationMs"`
 	CurrentTitle string      `json:"currentTitle"`
+	Volume       int         `json:"volume"`
+	Shuffle      bool        `json:"shuffle"`
+	RepeatMode   string      `json:"repeatMode"` // "off", "all", "one"
 	Items        []MediaItem `json:"items"`
 }
 

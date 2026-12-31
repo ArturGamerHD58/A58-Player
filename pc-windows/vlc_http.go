@@ -19,6 +19,7 @@ type vlcStatusResp struct {
 	Time     float64 `json:"time"`  // seconds
 	Length   float64 `json:"length"`
 	Position float64 `json:"position"` // 0.0 .. 1.0
+	Volume   int     `json:"volume"`   // 0..256 (100% = 256)
 	Random   bool    `json:"random"`
 	Loop     bool    `json:"loop"`
 	Repeat   bool    `json:"repeat"`
@@ -164,6 +165,19 @@ func (s *AppState) getLocalVLCState() PlaybackState {
 	}
 	durMs := int64(st.Length * 1000)
 
+	repeatMode := "off"
+	if st.Repeat {
+		repeatMode = "one"
+	} else if st.Loop {
+		repeatMode = "all"
+	}
+	volPercent := (st.Volume * 100) / 256
+	if volPercent < 0 {
+		volPercent = 0
+	} else if volPercent > 125 {
+		volPercent = 125
+	}
+
 	return PlaybackState{
 		OK:           true,
 		Role:         "pc",
@@ -175,6 +189,9 @@ func (s *AppState) getLocalVLCState() PlaybackState {
 		PositionMs:   posMs,
 		DurationMs:   durMs,
 		CurrentTitle: currentTitle,
+		Volume:       volPercent,
+		Shuffle:      st.Random,
+		RepeatMode:   repeatMode,
 		Items:        items,
 	}
 }
@@ -317,4 +334,111 @@ func (s *AppState) stopOrPauseLocalVLC(mode string) error {
 	// Default: pause
 	_, err := s.vlcRequest("/requests/status.json?command=pl_forcepause", 900*time.Millisecond)
 	return err
+}
+
+func (s *AppState) remotePlayPause() error {
+	_, err := s.vlcRequest("/requests/status.json?command=pl_pause", 900*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remoteNext() error {
+	_, err := s.vlcRequest("/requests/status.json?command=pl_next", 900*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remotePrev() error {
+	_, err := s.vlcRequest("/requests/status.json?command=pl_previous", 900*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remoteSeek(posMs int64) error {
+	if posMs < 0 {
+		posMs = 0
+	}
+	sec := int(posMs / 1000)
+	_, err := s.vlcRequest("/requests/status.json?command=seek&val="+strconv.Itoa(sec), 900*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remoteSetVolume(percent int) error {
+	if percent < 0 {
+		percent = 0
+	} else if percent > 125 {
+		percent = 125
+	}
+	val := (percent * 256) / 100
+	_, err := s.vlcRequest("/requests/status.json?command=volume&val="+strconv.Itoa(val), 900*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remoteJumpToIndex(idx int) error {
+	plRaw, err := s.vlcRequest("/requests/playlist.json", 1200*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	var plRoot vlcPlaylistNode
+	if err := json.Unmarshal(plRaw, &plRoot); err != nil {
+		return err
+	}
+	leaves := collectPlaylistLeaves(plRoot)
+	if len(leaves) == 0 {
+		return fmt.Errorf("a fila do VLC está vazia")
+	}
+	if idx < 0 || idx >= len(leaves) {
+		return fmt.Errorf("índice inválido: %d (fila tem %d itens)", idx, len(leaves))
+	}
+	_, err = s.vlcRequest("/requests/status.json?command=pl_play&id="+url.QueryEscape(leaves[idx].ID), 1200*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remoteSetMode(shuffle *bool, repeatMode string) error {
+	stRaw, err := s.vlcRequest("/requests/status.json", 900*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	var st vlcStatusResp
+	if err := json.Unmarshal(stRaw, &st); err != nil {
+		return err
+	}
+	if shuffle != nil && *shuffle != st.Random {
+		if _, err := s.vlcRequest("/requests/status.json?command=pl_random", 900*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(repeatMode)) {
+	case "one":
+		if !st.Repeat {
+			if _, err := s.vlcRequest("/requests/status.json?command=pl_repeat", 900*time.Millisecond); err != nil {
+				return err
+			}
+		}
+		if st.Loop {
+			if _, err := s.vlcRequest("/requests/status.json?command=pl_loop", 900*time.Millisecond); err != nil {
+				return err
+			}
+		}
+	case "all":
+		if !st.Loop {
+			if _, err := s.vlcRequest("/requests/status.json?command=pl_loop", 900*time.Millisecond); err != nil {
+				return err
+			}
+		}
+		if st.Repeat {
+			if _, err := s.vlcRequest("/requests/status.json?command=pl_repeat", 900*time.Millisecond); err != nil {
+				return err
+			}
+		}
+	case "off":
+		if st.Repeat {
+			if _, err := s.vlcRequest("/requests/status.json?command=pl_repeat", 900*time.Millisecond); err != nil {
+				return err
+			}
+		}
+		if st.Loop {
+			if _, err := s.vlcRequest("/requests/status.json?command=pl_loop", 900*time.Millisecond); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
