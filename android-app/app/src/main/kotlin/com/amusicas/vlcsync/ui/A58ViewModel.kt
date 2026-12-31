@@ -131,16 +131,6 @@ class A58ViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSwitchingOutput = MutableStateFlow(false)
     val isSwitchingOutput: StateFlow<Boolean> = _isSwitchingOutput.asStateFlow()
 
-    // Remote PC library
-    private val _pcLibrary = MutableStateFlow<List<TrackEntity>>(emptyList())
-    val pcLibrary: StateFlow<List<TrackEntity>> = _pcLibrary.asStateFlow()
-
-    private val _isPcLibraryLoading = MutableStateFlow(false)
-    val isPcLibraryLoading: StateFlow<Boolean> = _isPcLibraryLoading.asStateFlow()
-
-    private val _pcLibraryError = MutableStateFlow<String?>(null)
-    val pcLibraryError: StateFlow<String?> = _pcLibraryError.asStateFlow()
-
     // Library scanner
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
@@ -378,21 +368,6 @@ class A58ViewModel(application: Application) : AndroidViewModel(application) {
             router.refreshPcState()
             _discoveredPcName.value = Prefs.getDiscoveredPcName(appContext)
             refreshSettingsSnapshot()
-        }
-    }
-
-    fun loadPcLibrary() {
-        if (_isPcLibraryLoading.value) return
-        viewModelScope.launch {
-            _isPcLibraryLoading.value = true
-            _pcLibraryError.value = null
-            val result = router.fetchPcLibrary()
-            result.onSuccess { items ->
-                _pcLibrary.value = items
-            }.onFailure { err ->
-                _pcLibraryError.value = err.message ?: "Erro ao carregar biblioteca do PC"
-            }
-            _isPcLibraryLoading.value = false
         }
     }
 

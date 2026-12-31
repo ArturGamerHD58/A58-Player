@@ -67,9 +67,6 @@ fun A58App(
     val activeState by viewModel.activePlaybackState.collectAsState()
     val pcState by viewModel.pcState.collectAsState()
     val isSwitchingOutput by viewModel.isSwitchingOutput.collectAsState()
-    val pcLibrary by viewModel.pcLibrary.collectAsState()
-    val isPcLibraryLoading by viewModel.isPcLibraryLoading.collectAsState()
-    val pcLibraryError by viewModel.pcLibraryError.collectAsState()
     val folderSyncState by viewModel.folderSyncState.collectAsState()
 
     val isScanning by viewModel.isScanning.collectAsState()
@@ -174,9 +171,6 @@ fun A58App(
                         phoneIp = settingsState.phoneIp,
                         discoveredPcName = discoveredPcName,
                         isSwitchingOutput = isSwitchingOutput,
-                        pcLibrary = pcLibrary,
-                        isPcLibraryLoading = isPcLibraryLoading,
-                        pcLibraryError = pcLibraryError,
                         syncState = folderSyncState,
                         onSwitchOutput = viewModel::switchOutput,
                         onSetPcVolume = viewModel::setPcVolume,
@@ -185,8 +179,6 @@ fun A58App(
                         onPushToPc = viewModel::pushToPc,
                         onRefreshPc = viewModel::refreshPcState,
                         onDiscoverPc = viewModel::discoverPc,
-                        onLoadPcLibrary = viewModel::loadPcLibrary,
-                        onPlayPcLibraryTracks = viewModel::playTracks,
                         onCheckUsbStatus = viewModel::checkUsbSyncStatus,
                         onStartSync = viewModel::startFolderSync,
                         onCancelSync = viewModel::cancelFolderSync,

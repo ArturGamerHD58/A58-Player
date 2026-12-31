@@ -26,11 +26,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Upload
@@ -46,8 +44,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -71,12 +67,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.amusicas.vlcsync.data.FolderSyncState
 import com.amusicas.vlcsync.data.SyncDirection
-import com.amusicas.vlcsync.data.db.TrackEntity
 import com.amusicas.vlcsync.player.OutputTarget
 import com.amusicas.vlcsync.player.UnifiedPlaybackState
 import com.amusicas.vlcsync.ui.components.PreviewSamples
 import com.amusicas.vlcsync.ui.components.SectionHeader
-import com.amusicas.vlcsync.ui.components.TrackListItem
 import com.amusicas.vlcsync.ui.theme.A58Background
 import com.amusicas.vlcsync.ui.theme.A58Blue
 import com.amusicas.vlcsync.ui.theme.A58BlueSoft
@@ -98,9 +92,6 @@ fun PcControlScreen(
     phoneIp: String,
     discoveredPcName: String,
     isSwitchingOutput: Boolean,
-    pcLibrary: List<TrackEntity>,
-    isPcLibraryLoading: Boolean,
-    pcLibraryError: String?,
     syncState: FolderSyncState,
     onSwitchOutput: (OutputTarget) -> Unit,
     onSetPcVolume: (Int) -> Unit,
@@ -109,8 +100,6 @@ fun PcControlScreen(
     onPushToPc: () -> Unit,
     onRefreshPc: () -> Unit,
     onDiscoverPc: () -> Unit,
-    onLoadPcLibrary: () -> Unit,
-    onPlayPcLibraryTracks: (List<TrackEntity>, Int) -> Unit,
     onCheckUsbStatus: () -> Unit,
     onStartSync: (SyncDirection, Boolean) -> Unit,
     onCancelSync: () -> Unit,
@@ -122,19 +111,8 @@ fun PcControlScreen(
     }
 
     var volumeDraft by remember(pcState.volume) { mutableFloatStateOf(pcState.volume.toFloat()) }
-    var libraryFilter by remember { mutableStateOf("") }
     var selectedSyncDirection by remember { mutableStateOf(SyncDirection.BOTH) }
     var usbOnly by remember { mutableStateOf(true) }
-
-    val filteredPcLibrary = remember(pcLibrary, libraryFilter) {
-        val q = libraryFilter.trim()
-        if (q.isEmpty()) pcLibrary
-        else pcLibrary.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.folder.contains(q, ignoreCase = true) ||
-                it.fileName.contains(q, ignoreCase = true)
-        }
-    }
 
     LazyColumn(
         modifier = modifier
@@ -432,73 +410,7 @@ fun PcControlScreen(
             }
         }
 
-        // 5. Remote PC Library (/api/library)
-        item(key = "pc_library_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(
-                    title = "Biblioteca Remota do PC",
-                    subtitle = "/api/library • ${pcLibrary.size} item(ns)",
-                    actionLabel = if (isPcLibraryLoading) "Carregando..." else "Carregar",
-                    onActionClick = onLoadPcLibrary
-                )
-                if (pcLibrary.isNotEmpty()) {
-                    OutlinedTextField(
-                        value = libraryFilter,
-                        onValueChange = { libraryFilter = it },
-                        placeholder = { Text("Filtrar arquivos do PC...", color = A58TextSecondary) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = A58TextSecondary) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = A58Surface,
-                            unfocusedContainerColor = A58Surface,
-                            focusedBorderColor = A58Blue,
-                            unfocusedBorderColor = A58Border,
-                            focusedTextColor = A58TextPrimary,
-                            unfocusedTextColor = A58TextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                if (pcLibraryError != null) {
-                    Text(
-                        text = pcLibraryError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = A58Danger
-                    )
-                }
-            }
-        }
-
-        if (isPcLibraryLoading) {
-            item(key = "pc_lib_loading") {
-                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = A58Blue, modifier = Modifier.size(28.dp))
-                }
-            }
-        } else if (filteredPcLibrary.isEmpty()) {
-            item(key = "pc_lib_empty") {
-                OutlinedButton(
-                    onClick = onLoadPcLibrary,
-                    border = BorderStroke(1.dp, A58Border),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Folder, contentDescription = null, tint = A58Blue, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Explorar Biblioteca do PC", color = A58TextPrimary)
-                }
-            }
-        } else {
-            itemsIndexed(filteredPcLibrary.take(80), key = { _, t -> "pclib_${t.relPath}" }) { index, track ->
-                TrackListItem(
-                    track = track,
-                    isCurrent = pcState.currentTrack?.relPath == track.relPath,
-                    onClick = { onPlayPcLibraryTracks(filteredPcLibrary, index) }
-                )
-            }
-        }
-
-        // 6. Shutdown / Block Network button
+        // 5. Shutdown / Block Network button
         item(key = "shutdown_network") {
             Spacer(modifier = Modifier.height(6.dp))
             Button(
@@ -842,7 +754,7 @@ private fun UsbFolderSyncCard(
     }
 }
 
-@Preview(name = "PC Control Screen", showBackground = true, backgroundColor = 0xFF0F1117, heightDp = 1180)
+@Preview(name = "PC Control Screen", showBackground = true, backgroundColor = 0xFF0F1117, heightDp = 1040)
 @Composable
 private fun PcControlScreenPreview() {
     A58PlayerTheme {
@@ -852,9 +764,6 @@ private fun PcControlScreenPreview() {
             phoneIp = "192.168.1.15",
             discoveredPcName = "DESKTOP-A58",
             isSwitchingOutput = false,
-            pcLibrary = PreviewSamples.tracks,
-            isPcLibraryLoading = false,
-            pcLibraryError = null,
             syncState = FolderSyncState(
                 isRunning = false,
                 usbAvailable = true,
@@ -868,8 +777,6 @@ private fun PcControlScreenPreview() {
             onPushToPc = {},
             onRefreshPc = {},
             onDiscoverPc = {},
-            onLoadPcLibrary = {},
-            onPlayPcLibraryTracks = { _, _ -> },
             onCheckUsbStatus = {},
             onStartSync = { _, _ -> },
             onCancelSync = {},
