@@ -64,6 +64,9 @@ func main() {
 
 	state.startUDPDiscovery()
 	state.startTray(dashURL)
+	go func() {
+		_, _ = state.setupADBUSBBridge()
+	}()
 
 	if !*background && runtime.GOOS == "windows" {
 		go func() {

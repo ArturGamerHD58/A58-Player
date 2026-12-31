@@ -1,6 +1,7 @@
 package com.amusicas.vlcsync.player
 
 import android.content.Context
+import com.amusicas.vlcsync.data.FolderSyncManager
 import com.amusicas.vlcsync.data.LibraryScanner
 import com.amusicas.vlcsync.data.LocalAffinityRecommender
 import com.amusicas.vlcsync.data.RecommendationProvider
@@ -18,6 +19,8 @@ object VlcSwitchRuntime {
         private set
     lateinit var libraryScanner: LibraryScanner
         private set
+    lateinit var folderSync: FolderSyncManager
+        private set
     lateinit var telemetrySink: TelemetrySink
         private set
     lateinit var recommendations: RecommendationProvider
@@ -34,6 +37,7 @@ object VlcSwitchRuntime {
             val appCtx = context.applicationContext
             database = AppDatabase.getInstance(appCtx)
             libraryScanner = LibraryScanner(database)
+            folderSync = FolderSyncManager(appCtx, libraryScanner)
             telemetrySink = TelemetrySink(database)
             recommendations = LocalAffinityRecommender(database)
             audioEngine = LibVlcAudioEngine(appCtx, telemetrySink)

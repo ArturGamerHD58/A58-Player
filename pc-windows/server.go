@@ -608,6 +608,8 @@ func (s *AppState) buildMux() *http.ServeMux {
 		})
 	})
 
+	s.registerSyncRoutes(mux)
+
 	mux.HandleFunc("/api/show-window", func(w http.ResponseWriter, r *http.Request) {
 		if !requireLocalhost(w, r) {
 			return
