@@ -40,7 +40,7 @@ public class SyncForegroundService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notification notif = buildNotification();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
             startForeground(NOTIF_ID, notif);
         }
@@ -58,6 +58,13 @@ public class SyncForegroundService extends Service {
             LanNode.pushToPcAsync(this, null);
         }
         return START_STICKY;
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        LanNode.stopAll();
+        stopForeground(true);
+        stopSelf(startId);
     }
 
     @Override

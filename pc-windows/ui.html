@@ -233,6 +233,11 @@
     </div>
 
     <div class="form-row">
+      <label for="syncToken">Token / PIN de Pareamento (coloque o mesmo no celular — X-Sync-Token)</label>
+      <input type="text" id="syncToken" placeholder="Gerado automaticamente">
+    </div>
+
+    <div class="form-row">
       <label for="androidIp">IP do Celular (deixe vazio para descoberta automática no Wi-Fi)</label>
       <div class="input-group">
         <input type="text" id="androidIp" placeholder="Automático (ex: 192.168.1.50)">
@@ -320,6 +325,7 @@ async function loadConfig() {
   document.getElementById('musicRoot').value = data.config.musicRoot || '';
   document.getElementById('vlcExePath').value = data.config.vlcExePath || '';
   document.getElementById('stopMode').value = data.config.stopMode || 'pause';
+  document.getElementById('syncToken').value = data.config.syncToken || '';
   document.getElementById('androidIp').value = data.config.androidIp || '';
   document.getElementById('pcIps').textContent = 'IP do PC: ' + ((data.lanIps && data.lanIps.length) ? data.lanIps.join(', ') : '127.0.0.1') + ':47820';
   if (data.discoveredPhoneIp) {
@@ -332,6 +338,7 @@ async function saveConfig() {
     musicRoot: document.getElementById('musicRoot').value.trim(),
     vlcExePath: document.getElementById('vlcExePath').value.trim(),
     stopMode: document.getElementById('stopMode').value,
+    syncToken: document.getElementById('syncToken').value.trim(),
     androidIp: document.getElementById('androidIp').value.trim()
   };
   const r = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });

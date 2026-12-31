@@ -20,6 +20,7 @@ public final class Prefs {
     private static final String KEY_DISC_PC_IP = "discovered_pc_ip";
     private static final String KEY_DISC_PC_NAME = "discovered_pc_name";
     private static final String KEY_KEEP_SERVICE = "keep_service";
+    private static final String KEY_SYNC_TOKEN = "sync_token";
 
     private Prefs() {}
 
@@ -132,5 +133,14 @@ public final class Prefs {
 
     public static void setKeepService(Context ctx, boolean keep) {
         sp(ctx).edit().putBoolean(KEY_KEEP_SERVICE, keep).apply();
+    }
+
+    public static String getSyncToken(Context ctx) {
+        String t = sp(ctx).getString(KEY_SYNC_TOKEN, "");
+        return t == null ? "" : t.trim();
+    }
+
+    public static void setSyncToken(Context ctx, String token) {
+        sp(ctx).edit().putString(KEY_SYNC_TOKEN, token == null ? "" : token.trim()).apply();
     }
 }

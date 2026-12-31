@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private TextView txtPcStatus;
     private EditText edtMusicRoot;
     private EditText edtPcIp;
+    private EditText edtSyncToken;
     private RadioButton rbPause;
     private RadioButton rbClose;
     private Switch swKeepService;
@@ -194,6 +195,12 @@ public class MainActivity extends Activity {
         cfgCard.addView(folderRow);
 
         addSpacer(cfgCard, 10);
+        cfgCard.addView(makeLabel("Token / PIN de pareamento (mesmo valor do PC):"));
+        edtSyncToken = makeEditText("Cole o token do painel do PC");
+        edtSyncToken.setInputType(InputType.TYPE_CLASS_TEXT);
+        cfgCard.addView(edtSyncToken);
+
+        addSpacer(cfgCard, 10);
         cfgCard.addView(makeLabel("IP do PC (vazio = descoberta automática no Wi-Fi):"));
         edtPcIp = makeEditText("Automático (ex: 192.168.1.10)");
         edtPcIp.setInputType(InputType.TYPE_CLASS_TEXT);
@@ -334,6 +341,7 @@ public class MainActivity extends Activity {
         txtPhoneIp.setText("IP deste celular: " + LanNode.getLocalIpAddress() + ":47822");
         edtMusicRoot.setText(Prefs.getMusicRoot(this));
         edtPcIp.setText(Prefs.getManualPcIp(this));
+        edtSyncToken.setText(Prefs.getSyncToken(this));
         if ("close".equals(Prefs.getStopMode(this))) {
             rbClose.setChecked(true);
         } else {
@@ -353,6 +361,7 @@ public class MainActivity extends Activity {
     private void savePrefsFromUi() {
         Prefs.setMusicRoot(this, edtMusicRoot.getText().toString());
         Prefs.setManualPcIp(this, edtPcIp.getText().toString());
+        Prefs.setSyncToken(this, edtSyncToken.getText().toString());
         Prefs.setStopMode(this, rbClose.isChecked() ? "close" : "pause");
         boolean keep = swKeepService.isChecked();
         Prefs.setKeepService(this, keep);

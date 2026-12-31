@@ -163,7 +163,9 @@ class PlaybackRouter(
                 s.currentTrack?.let {
                     telemetry.record(it.relPath, "HANDOFF_TO_PC", s.positionMs, s.durationMs, "PC")
                 }
-                localEngine.pause()
+                withContext(Dispatchers.Main) {
+                    localEngine.pause()
+                }
                 _outputTarget.value = OutputTarget.PC
                 refreshPcState()
             }
@@ -185,12 +187,13 @@ class PlaybackRouter(
                     title = f.name.substringBeforeLast('.', f.name)
                 )
             }
+            if (tracks.isEmpty()) return@withContext false
             postPc("/api/stop", JSONObject().put("mode", Prefs.getStopMode(appContext)).toString())
             _outputTarget.value = OutputTarget.PHONE
-            if (tracks.isNotEmpty()) {
-                tracks.getOrNull(resolved.adjustedIndex)?.let {
-                    telemetry.record(it.relPath, "HANDOFF_TO_PHONE", posMs, it.durationMs, "PHONE")
-                }
+            tracks.getOrNull(resolved.adjustedIndex)?.let {
+                telemetry.record(it.relPath, "HANDOFF_TO_PHONE", posMs, it.durationMs, "PHONE")
+            }
+            withContext(Dispatchers.Main) {
                 localEngine.playQueue(tracks, resolved.adjustedIndex, posMs)
             }
             return@withContext true
@@ -278,9 +281,13 @@ class PlaybackRouter(
         val port = Prefs.getPcPort(appContext)
         return try {
             val conn = (URL("http://$ip:$port$path").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3000
-                readTimeout = 4500
+                connectTimeout = 3500
+                readTimeout = 12000
                 requestMethod = method
+            }
+            val token = Prefs.getSyncToken(appContext)
+            if (token.isNotEmpty()) {
+                conn.setRequestProperty("X-Sync-Token", token)
             }
             if (body != null) {
                 conn.doOutput = true

@@ -29,11 +29,11 @@ if exist "%~dp0vlc_amusicas_sync.lua" (
     copy /Y "%~dp0vlc_amusicas_sync.lua" "%VLC_LUA_DIR%\vlc_amusicas_sync.lua" >nul
 )
 
-echo [3/5] Configurando regra de Firewall (portas 47820 TCP e 47821 UDP)...
+echo [3/5] Configurando regra de Firewall apenas para redes PRIVADAS (portas 47820 TCP e 47821 UDP)...
 netsh advfirewall firewall delete rule name="A+Musicas VLC Sync HTTP" >nul 2>&1
-netsh advfirewall firewall add rule name="A+Musicas VLC Sync HTTP" dir=in action=allow protocol=TCP localport=47820 >nul 2>&1
+netsh advfirewall firewall add rule name="A+Musicas VLC Sync HTTP" dir=in action=allow protocol=TCP localport=47820 profile=private >nul 2>&1
 netsh advfirewall firewall delete rule name="A+Musicas VLC Sync UDP" >nul 2>&1
-netsh advfirewall firewall add rule name="A+Musicas VLC Sync UDP" dir=in action=allow protocol=UDP localport=47821 >nul 2>&1
+netsh advfirewall firewall add rule name="A+Musicas VLC Sync UDP" dir=in action=allow protocol=UDP localport=47821 profile=private >nul 2>&1
 
 echo [4/5] Criando atalhos (Inicializar com Windows + Area de Trabalho)...
 powershell -NoProfile -Command "$ws = New-Object -ComObject WScript.Shell; $s1 = $ws.CreateShortcut('%STARTUP_DIR%\VlcSyncPC.lnk'); $s1.TargetPath = '%INSTALL_DIR%\VlcSyncPC.exe'; $s1.Arguments = '--background'; $s1.Save(); $s2 = $ws.CreateShortcut('%DESKTOP_DIR%\A+Musicas VLC Sync.lnk'); $s2.TargetPath = '%INSTALL_DIR%\VlcSyncPC.exe'; $s2.Save()" >nul 2>&1

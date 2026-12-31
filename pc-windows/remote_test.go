@@ -133,3 +133,51 @@ func TestRemoteEndpointsAndLibrary(t *testing.T) {
 		t.Fatalf("expected at least 7 VLC commands, got %d: %v", len(commands), commands)
 	}
 }
+
+func TestSecurityCSRFAndUNCValidation(t *testing.T) {
+	st := &AppState{
+		cfg: Config{
+			MusicRoot: t.TempDir(),
+			SyncToken: "secret123456",
+			StopMode:  "pause",
+		},
+	}
+	srv := httptest.NewServer(st.buildMux())
+	defer srv.Close()
+
+	// Cross-origin POST /api/config must be blocked (403)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/config", bytes.NewBufferString(`{"musicRoot":"C:\\evil"}`))
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin /api/config, got %d", resp.StatusCode)
+	}
+
+	// UNC path must be rejected by isValidLocalVLCPath
+	if isValidLocalVLCPath(`\\evil-server\share\vlc.exe`) {
+		t.Fatalf("expected UNC path to be rejected")
+	}
+	if isValidLocalVLCPath(`//evil-server/share/vlc.exe`) {
+		t.Fatalf("expected forward-slash UNC path to be rejected")
+	}
+	// Fake remote request without X-Sync-Token must be rejected (401)
+	r2 := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	r2.RemoteAddr = "192.168.1.50:55555"
+	w2 := httptest.NewRecorder()
+	if st.requirePeerAuth(w2, r2) || w2.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated LAN /api/state, got %d", w2.Code)
+	}
+	// Valid X-Sync-Token must pass
+	r3 := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	r3.RemoteAddr = "192.168.1.50:55555"
+	r3.Header.Set("X-Sync-Token", "secret123456")
+	w3 := httptest.NewRecorder()
+	if !st.requirePeerAuth(w3, r3) {
+		t.Fatalf("expected valid X-Sync-Token to pass, got %d", w3.Code)
+	}
+}

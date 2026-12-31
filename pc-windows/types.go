@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -62,10 +64,19 @@ type Config struct {
 	VLCExePath      string `json:"vlcExePath"`
 	VLCHTTPPort     int    `json:"vlcHttpPort"`
 	VLCHTTPPassword string `json:"vlcHttpPassword"`
+	SyncToken       string `json:"syncToken"`
 	StopMode        string `json:"stopMode"` // "pause" or "close"
 	AndroidIP       string `json:"androidIp"`
 	AndroidPort     int    `json:"androidPort"`
 	ListenPort      int    `json:"listenPort"`
+}
+
+func generateRandomToken(numBytes int) string {
+	b := make([]byte, numBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "change-me-sync-token"
+	}
+	return hex.EncodeToString(b)
 }
 
 type AppState struct {
@@ -164,10 +175,10 @@ func ensureVLCRC(defaultPassword string, defaultPort int) (password string, port
 	vlcrcPath := filepath.Join(vlcDir, "vlcrc")
 	data, err := os.ReadFile(vlcrcPath)
 	if err != nil {
-		// vlcrc doesn't exist yet; create minimal one so first manual launch has HTTP active
+		// vlcrc doesn't exist yet; create minimal one bound strictly to 127.0.0.1 with random password
 		_ = os.MkdirAll(vlcDir, 0755)
-		minimal := "[core]\r\nextraintf=http\r\none-instance=1\r\none-instance-when-started-from-file=1\r\n\r\n[lua]\r\nhttp-password=" + password + "\r\nhttp-port=8080\r\n"
-		_ = os.WriteFile(vlcrcPath, []byte(minimal), 0644)
+		minimal := "[core]\r\nextraintf=http\r\none-instance=1\r\none-instance-when-started-from-file=1\r\n\r\n[lua]\r\nhttp-host=127.0.0.1\r\nhttp-password=" + password + "\r\nhttp-port=8080\r\n"
+		_ = os.WriteFile(vlcrcPath, []byte(minimal), 0600)
 		return
 	}
 
@@ -175,6 +186,7 @@ func ensureVLCRC(defaultPassword string, defaultPort int) (password string, port
 	changed := false
 	foundExtraIntf := false
 	foundLuaPass := false
+	foundLuaHost := false
 
 	for i, rawLine := range lines {
 		line := strings.TrimSpace(rawLine)
@@ -185,9 +197,21 @@ func ensureVLCRC(defaultPassword string, defaultPort int) (password string, port
 				port = p
 			}
 		}
+		if strings.HasPrefix(line, "http-host=") {
+			existingHost := strings.TrimSpace(strings.TrimPrefix(line, "http-host="))
+			foundLuaHost = true
+			if existingHost != "127.0.0.1" && existingHost != "::1" && existingHost != "localhost" {
+				lines[i] = "http-host=127.0.0.1"
+				changed = true
+			}
+		} else if strings.HasPrefix(line, "#http-host=") && !foundLuaHost {
+			lines[i] = "http-host=127.0.0.1"
+			foundLuaHost = true
+			changed = true
+		}
 		if strings.HasPrefix(line, "http-password=") {
 			existing := strings.TrimSpace(strings.TrimPrefix(line, "http-password="))
-			if existing != "" {
+			if existing != "" && existing != "vlcsync" {
 				password = existing
 				foundLuaPass = true
 			} else {
@@ -223,14 +247,18 @@ func ensureVLCRC(defaultPassword string, defaultPort int) (password string, port
 		lines = append(lines, "extraintf=http")
 		changed = true
 	}
+	if !foundLuaHost {
+		lines = append(lines, "http-host=127.0.0.1")
+		changed = true
+	}
 	if !foundLuaPass {
 		lines = append(lines, "http-password="+password)
 		changed = true
 	}
 
 	if changed {
-		_ = os.WriteFile(vlcrcPath+".bak", data, 0644)
-		_ = os.WriteFile(vlcrcPath, []byte(strings.Join(lines, "\n")), 0644)
+		_ = os.WriteFile(vlcrcPath+".bak", data, 0600)
+		_ = os.WriteFile(vlcrcPath, []byte(strings.Join(lines, "\n")), 0600)
 	}
 	return
 }
@@ -244,7 +272,8 @@ func loadOrInitConfig() (*AppState, error) {
 		MusicRoot:       detectDefaultMusicRoot(),
 		VLCExePath:      detectVLCExePath(),
 		VLCHTTPPort:     8080,
-		VLCHTTPPassword: "vlcsync",
+		VLCHTTPPassword: generateRandomToken(16),
+		SyncToken:       generateRandomToken(12),
 		StopMode:        "pause",
 		AndroidPort:     DefaultAndroidPort,
 		ListenPort:      DefaultPCPort,
@@ -262,8 +291,11 @@ func loadOrInitConfig() (*AppState, error) {
 	if cfg.VLCHTTPPort == 0 {
 		cfg.VLCHTTPPort = 8080
 	}
-	if cfg.VLCHTTPPassword == "" {
-		cfg.VLCHTTPPassword = "vlcsync"
+	if cfg.VLCHTTPPassword == "" || cfg.VLCHTTPPassword == "vlcsync" {
+		cfg.VLCHTTPPassword = generateRandomToken(16)
+	}
+	if strings.TrimSpace(cfg.SyncToken) == "" {
+		cfg.SyncToken = generateRandomToken(12)
 	}
 	if cfg.StopMode != "pause" && cfg.StopMode != "close" {
 		cfg.StopMode = "pause"

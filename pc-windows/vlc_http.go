@@ -208,8 +208,13 @@ func (s *AppState) ensureVLCRunning() error {
 	s.mu.RUnlock()
 
 	baseExe := strings.ToLower(strings.TrimSpace(exe))
-	if runtime.GOOS == "windows" && !strings.HasSuffix(baseExe, `\vlc.exe`) && !strings.HasSuffix(baseExe, `/vlc.exe`) && baseExe != "vlc.exe" {
-		return fmt.Errorf("executável bloqueado por segurança: apenas vlc.exe é permitido (%s)", exe)
+	if runtime.GOOS == "windows" {
+		if strings.HasPrefix(baseExe, `\\`) || strings.HasPrefix(baseExe, `//`) {
+			return fmt.Errorf("caminho de rede UNC bloqueado por segurança: %s", exe)
+		}
+		if !strings.HasSuffix(baseExe, `\vlc.exe`) && !strings.HasSuffix(baseExe, `/vlc.exe`) && baseExe != "vlc.exe" {
+			return fmt.Errorf("executável bloqueado por segurança: apenas vlc.exe é permitido (%s)", exe)
+		}
 	}
 
 	args := []string{

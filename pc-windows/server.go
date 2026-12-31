@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,8 @@ import (
 	"strings"
 	"time"
 )
+
+const maxJSONBodyBytes = 2 << 20 // 2 MiB
 
 func isLocalhost(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -24,10 +28,69 @@ func isLocalhost(r *http.Request) bool {
 	return host == "127.0.0.1" || host == "::1"
 }
 
-func requireLocalhost(w http.ResponseWriter, r *http.Request) bool {
-	if !isLocalhost(r) {
-		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "acesso permitido apenas localmente (127.0.0.1)"})
+func isSameOriginLocal(r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs == "cross-site" {
 		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	h := u.Hostname()
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+func requireLocalhost(w http.ResponseWriter, r *http.Request) bool {
+	if !isLocalhost(r) || !isSameOriginLocal(r) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "acesso permitido apenas localmente (127.0.0.1, mesma origem)"})
+		return false
+	}
+	return true
+}
+
+func (s *AppState) requirePeerAuth(w http.ResponseWriter, r *http.Request) bool {
+	if isLocalhost(r) {
+		if !isSameOriginLocal(r) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "origem externa bloqueada (CSRF)"})
+			return false
+		}
+		return true
+	}
+	s.mu.RLock()
+	expected := strings.TrimSpace(s.cfg.SyncToken)
+	s.mu.RUnlock()
+	if expected == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "token de sincronização não configurado no PC"})
+		return false
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-Sync-Token"))
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "token inválido ou ausente (X-Sync-Token)"})
+		return false
+	}
+	return true
+}
+
+func isValidLocalVLCPath(p string) bool {
+	lower := strings.ToLower(strings.TrimSpace(p))
+	if lower == "" {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		if strings.HasPrefix(lower, `\\`) || strings.HasPrefix(lower, `//`) {
+			return false
+		}
+		if len(lower) < 3 || lower[0] < 'a' || lower[0] > 'z' || lower[1] != ':' || (lower[2] != '\\' && lower[2] != '/') {
+			return false
+		}
+		return strings.HasSuffix(lower, `\vlc.exe`) || strings.HasSuffix(lower, `/vlc.exe`)
 	}
 	return true
 }
@@ -68,15 +131,22 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		st := s.getLocalVLCState()
 		writeJSON(w, http.StatusOK, st)
 	})
 
 	mux.HandleFunc("/api/play", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 		var req PlayRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -96,8 +166,12 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/stop", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		mode := r.URL.Query().Get("mode")
 		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, 4096)
 			var sr StopRequest
 			if json.NewDecoder(r.Body).Decode(&sr) == nil && sr.Mode != "" {
 				mode = sr.Mode
@@ -113,6 +187,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 
 	// Pull from Android phone -> play on PC -> pause/close Android VLC
 	mux.HandleFunc("/api/pull", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		msg, err := s.pullFromPhone()
 		if r.URL.Query().Get("format") == "text" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -132,6 +209,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 
 	// Push from PC -> play on Android phone -> pause/close PC VLC
 	mux.HandleFunc("/api/push", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		msg, err := s.pushToPhone()
 		if r.URL.Query().Get("format") == "text" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -151,6 +231,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 
 	// Direct in-process Lua extension helper: resolves local files & stops phone so Lua can also load playlist directly
 	mux.HandleFunc("/api/lua/pull", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		phoneState, phoneIP, phonePort, err := s.fetchPhoneState()
 		if err != nil {
@@ -179,8 +262,12 @@ func (s *AppState) buildMux() *http.ServeMux {
 
 	// Lua push endpoint receiving direct playlist state from VLC Lua memory (works even if VLC HTTP interface wasn't restarted yet!)
 	mux.HandleFunc("/api/lua/push", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		if r.Method == http.MethodPost {
+			r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 			body, _ := io.ReadAll(r.Body)
 			msg, err := s.pushLuaLinesToPhone(string(body))
 			if err != nil {
@@ -202,6 +289,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/lua/status", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		phoneState, phoneIP, _, err := s.fetchPhoneState()
 		if err != nil {
@@ -222,6 +312,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/peer-state", func(w http.ResponseWriter, r *http.Request) {
+		if !requireLocalhost(w, r) {
+			return
+		}
 		st, ip, port, err := s.fetchPhoneState()
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error(), "phoneIp": ip, "phonePort": port})
@@ -263,6 +356,7 @@ func (s *AppState) buildMux() *http.ServeMux {
 			return
 		}
 		if r.Method == http.MethodPost {
+			r.Body = http.MaxBytesReader(w, r.Body, 16384)
 			var incoming Config
 			if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -273,9 +367,8 @@ func (s *AppState) buildMux() *http.ServeMux {
 				if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 					candidate = filepath.Join(candidate, "vlc.exe")
 				}
-				lower := strings.ToLower(candidate)
-				if runtime.GOOS == "windows" && !strings.HasSuffix(lower, `\vlc.exe`) && !strings.HasSuffix(lower, `/vlc.exe`) && lower != "vlc.exe" {
-					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "selecione a pasta do VLC (onde existe o vlc.exe)"})
+				if !isValidLocalVLCPath(candidate) {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "selecione uma pasta local do VLC (caminhos de rede UNC são bloqueados)"})
 					return
 				}
 				if info, err := os.Stat(candidate); err != nil || info.IsDir() {
@@ -289,6 +382,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 			s.mu.Lock()
 			if strings.TrimSpace(incoming.MusicRoot) != "" {
 				s.cfg.MusicRoot = strings.TrimSpace(incoming.MusicRoot)
+			}
+			if tok := strings.TrimSpace(incoming.SyncToken); len(tok) >= 6 {
+				s.cfg.SyncToken = tok
 			}
 			if incoming.StopMode == "pause" || incoming.StopMode == "close" {
 				s.cfg.StopMode = incoming.StopMode
@@ -327,6 +423,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/playpause", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -339,6 +438,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/next", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -351,6 +453,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/prev", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -363,6 +468,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/seek", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -382,6 +490,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/volume", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -401,6 +512,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/jump", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -420,6 +534,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/remote/mode", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
 			return
@@ -440,6 +557,9 @@ func (s *AppState) buildMux() *http.ServeMux {
 	})
 
 	mux.HandleFunc("/api/library", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
 		s.mu.RLock()
 		musicRoot := s.cfg.MusicRoot
 		s.mu.RUnlock()
@@ -532,6 +652,15 @@ func (s *AppState) buildMux() *http.ServeMux {
 	return mux
 }
 
+func (s *AppState) addSyncTokenHeader(req *http.Request) {
+	s.mu.RLock()
+	tok := strings.TrimSpace(s.cfg.SyncToken)
+	s.mu.RUnlock()
+	if tok != "" {
+		req.Header.Set("X-Sync-Token", tok)
+	}
+}
+
 func (s *AppState) fetchPhoneState() (*PlaybackState, string, int, error) {
 	ip, port := s.getAndroidTarget()
 	if ip == "" {
@@ -543,11 +672,19 @@ func (s *AppState) fetchPhoneState() (*PlaybackState, string, int, error) {
 		return nil, "", port, fmt.Errorf("celular não encontrado na rede Wi-Fi (abra o app A+Musicas Sync no celular ou informe o IP dele)")
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("http://%s:%d/api/state", ip, port))
+	httpReq, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%d/api/state", ip, port), nil)
+	if err != nil {
+		return nil, ip, port, err
+	}
+	s.addSyncTokenHeader(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, ip, port, fmt.Errorf("não foi possível conectar ao celular em %s:%d (%v)", ip, port, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, ip, port, fmt.Errorf("token de pareamento incorreto no celular")
+	}
 	var st PlaybackState
 	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
 		return nil, ip, port, err
@@ -561,7 +698,13 @@ func (s *AppState) fetchPhoneState() (*PlaybackState, string, int, error) {
 func (s *AppState) sendPhoneStop(ip string, port int, mode string) error {
 	payload, _ := json.Marshal(StopRequest{Mode: mode})
 	client := &http.Client{Timeout: 2500 * time.Millisecond}
-	resp, err := client.Post(fmt.Sprintf("http://%s:%d/api/stop", ip, port), "application/json", bytes.NewReader(payload))
+	httpReq, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s:%d/api/stop", ip, port), bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	s.addSyncTokenHeader(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return err
 	}
@@ -582,9 +725,7 @@ func (s *AppState) pullFromPhone() (string, error) {
 	stopMode := s.cfg.StopMode
 	s.mu.RUnlock()
 
-	// Pause/stop phone immediately so sound doesn't overlap
-	_ = s.sendPhoneStop(ip, port, stopMode)
-
+	// Start PC VLC FIRST so we don't pause the phone if the PC fails to resolve/start
 	matched, started, err := s.playOnLocalVLC(PlayRequest{
 		CurrentIndex: phoneState.CurrentIndex,
 		PositionMs:   phoneState.PositionMs,
@@ -593,6 +734,7 @@ func (s *AppState) pullFromPhone() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	_ = s.sendPhoneStop(ip, port, stopMode)
 	sec := phoneState.PositionMs / 1000
 	return fmt.Sprintf("Tocando %s (%02d:%02d) — %d clipe(s) na fila", filepath.Base(started), sec/60, sec%60, matched), nil
 }
@@ -673,8 +815,14 @@ func (s *AppState) sendPlayRequestToPhone(req PlayRequest, alsoStopLocal bool) (
 	}
 
 	payload, _ := json.Marshal(req)
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Post(fmt.Sprintf("http://%s:%d/api/play", ip, port), "application/json", bytes.NewReader(payload))
+	client := &http.Client{Timeout: 8 * time.Second}
+	httpReq, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s:%d/api/play", ip, port), bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	s.addSyncTokenHeader(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return "", fmt.Errorf("falha ao enviar para o celular (%s:%d): %v", ip, port, err)
 	}

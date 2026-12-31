@@ -27,7 +27,7 @@ func (s *AppState) startUDPDiscovery() {
 			if json.Unmarshal(buf[:n], &pkt) != nil {
 				continue
 			}
-			if pkt.Role == "android" && remoteAddr != nil {
+			if pkt.Role == "android" && remoteAddr != nil && (remoteAddr.IP.IsPrivate() || remoteAddr.IP.IsLoopback()) {
 				port := pkt.Port
 				if port <= 0 {
 					port = DefaultAndroidPort

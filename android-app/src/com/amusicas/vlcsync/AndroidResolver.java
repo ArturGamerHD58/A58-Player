@@ -205,12 +205,17 @@ public final class AndroidResolver {
 
             File matched = null;
 
-            // Tier 1: exact relative path
+            // Tier 1: exact relative path with canonical root containment check
             if (!relPath.isEmpty() && !relPath.contains("..")) {
                 File candidate = new File(root, relPath);
-                if (candidate.exists() && candidate.isFile()) {
-                    matched = candidate;
-                }
+                try {
+                    String canonRoot = root.getCanonicalPath();
+                    String canonCand = candidate.getCanonicalPath();
+                    if ((canonCand.equals(canonRoot) || canonCand.startsWith(canonRoot + File.separator))
+                            && candidate.exists() && candidate.isFile()) {
+                        matched = candidate;
+                    }
+                } catch (Exception ignored) {}
             }
 
             // Tier 2: case-insensitive relative path

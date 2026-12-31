@@ -26,12 +26,16 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Semaphore;
 
 public final class LanNode {
+    private static final int MAX_CONCURRENT_HTTP = 16;
+    private static final Semaphore HTTP_SLOTS = new Semaphore(MAX_CONCURRENT_HTTP);
     private static volatile boolean started = false;
     private static volatile ServerSocket httpServer;
     private static volatile DatagramSocket udpSocket;
@@ -76,10 +80,21 @@ public final class LanNode {
             httpServer = new ServerSocket(Prefs.DEFAULT_ANDROID_PORT);
             while (started && !httpServer.isClosed()) {
                 Socket client = httpServer.accept();
-                new Thread(() -> handleHttpClient(ctx, client), "AMusicasHttpConn").start();
+                if (!HTTP_SLOTS.tryAcquire()) {
+                    try { client.close(); } catch (Exception ignored) {}
+                    continue;
+                }
+                new Thread(() -> {
+                    try {
+                        handleHttpClient(ctx, client);
+                    } finally {
+                        HTTP_SLOTS.release();
+                    }
+                }, "AMusicasHttpConn").start();
             }
         } catch (Exception ignored) {
-            started = false;
+            // Stop UDP threads as well so we never leak duplicate discovery threads on retry
+            stopAll();
         }
     }
 
@@ -117,17 +132,26 @@ public final class LanNode {
             if (qIdx >= 0) path = path.substring(0, qIdx);
 
             int contentLength = 0;
+            String providedToken = "";
             String line;
             while ((line = readHeaderLine(in)) != null && !line.isEmpty()) {
-                if (line.toLowerCase(Locale.ROOT).startsWith("content-length:")) {
+                String lowerLine = line.toLowerCase(Locale.ROOT);
+                if (lowerLine.startsWith("content-length:")) {
                     try {
                         contentLength = Integer.parseInt(line.substring(15).trim());
                     } catch (Exception ignored) {}
+                } else if (lowerLine.startsWith("x-sync-token:")) {
+                    providedToken = line.substring(13).trim();
                 }
             }
 
+            if (contentLength < 0 || contentLength >= 2_000_000) {
+                writeHttpJson(out, "413 Payload Too Large", new JSONObject().put("ok", false).put("error", "corpo muito grande"));
+                return;
+            }
+
             String body = "";
-            if (contentLength > 0 && contentLength < 2_000_000) {
+            if (contentLength > 0) {
                 byte[] buf = new byte[contentLength];
                 int read = 0;
                 while (read < contentLength) {
@@ -139,60 +163,79 @@ public final class LanNode {
             }
 
             JSONObject resp = new JSONObject();
+            String status = "200 OK";
             if ("/api/ping".equals(path)) {
                 resp.put("ok", true);
                 resp.put("role", "android");
                 resp.put("name", Build.MODEL);
-                resp.put("musicRoot", Prefs.getMusicRoot(ctx));
-            } else if ("/api/state".equals(path)) {
-                resp = VlcBridge.readState(ctx);
-            } else if ("/api/stop".equals(path)) {
-                String mode = "";
-                if (!body.isEmpty()) {
-                    try { mode = new JSONObject(body).optString("mode", ""); } catch (Exception ignored) {}
-                }
-                boolean ok = VlcBridge.stopOrPause(ctx, mode);
-                resp.put("ok", ok);
-            } else if ("/api/play".equals(path) && "POST".equalsIgnoreCase(method)) {
-                JSONObject req = new JSONObject(body);
-                JSONArray items = req.optJSONArray("items");
-                int curIdx = req.optInt("currentIndex", 0);
-                long posMs = req.optLong("positionMs", 0L);
-
-                String musicRoot = Prefs.getMusicRoot(ctx);
-                AndroidResolver.ResolveResult res = AndroidResolver.resolveItems(musicRoot, items, curIdx);
-                if (res.files.isEmpty()) {
-                    resp.put("ok", false);
-                    resp.put("error", "Nenhum clipe correspondente encontrado em " + musicRoot);
-                } else {
-                    VlcBridge.playQueueOnVlc(ctx, res.files, res.adjustedIndex, posMs);
-                    resp.put("ok", true);
-                    resp.put("matchedCount", res.files.size());
-                    resp.put("startedFile", res.files.get(res.adjustedIndex).getName());
-                }
-            } else if ("/api/pull".equals(path)) {
-                String msg = pullFromPcSync(ctx);
-                resp.put("ok", !msg.startsWith("ERRO:"));
-                resp.put("message", msg);
-            } else if ("/api/push".equals(path)) {
-                String msg = pushToPcSync(ctx);
-                resp.put("ok", !msg.startsWith("ERRO:"));
-                resp.put("message", msg);
             } else {
-                resp.put("ok", false);
-                resp.put("error", "rota desconhecida");
+                String expectedToken = Prefs.getSyncToken(ctx);
+                boolean tokenOk = !expectedToken.isEmpty() && MessageDigest.isEqual(
+                        expectedToken.getBytes(StandardCharsets.UTF_8),
+                        providedToken.getBytes(StandardCharsets.UTF_8)
+                );
+                if (!tokenOk) {
+                    status = "401 Unauthorized";
+                    resp.put("ok", false);
+                    resp.put("error", "token inválido ou ausente (X-Sync-Token)");
+                    writeHttpJson(out, status, resp);
+                    return;
+                }
+
+                if ("/api/state".equals(path)) {
+                    resp = VlcBridge.readState(ctx);
+                } else if ("/api/stop".equals(path)) {
+                    String mode = "";
+                    if (!body.isEmpty()) {
+                        try { mode = new JSONObject(body).optString("mode", ""); } catch (Exception ignored) {}
+                    }
+                    boolean ok = VlcBridge.stopOrPause(ctx, mode);
+                    resp.put("ok", ok);
+                } else if ("/api/play".equals(path) && "POST".equalsIgnoreCase(method)) {
+                    JSONObject req = new JSONObject(body);
+                    JSONArray items = req.optJSONArray("items");
+                    int curIdx = req.optInt("currentIndex", 0);
+                    long posMs = req.optLong("positionMs", 0L);
+
+                    String musicRoot = Prefs.getMusicRoot(ctx);
+                    AndroidResolver.ResolveResult res = AndroidResolver.resolveItems(musicRoot, items, curIdx);
+                    if (res.files.isEmpty()) {
+                        resp.put("ok", false);
+                        resp.put("error", "Nenhum clipe correspondente encontrado em " + musicRoot);
+                    } else {
+                        VlcBridge.playQueueOnVlc(ctx, res.files, res.adjustedIndex, posMs);
+                        resp.put("ok", true);
+                        resp.put("matchedCount", res.files.size());
+                        resp.put("startedFile", res.files.get(res.adjustedIndex).getName());
+                    }
+                } else if ("/api/pull".equals(path)) {
+                    String msg = pullFromPcSync(ctx);
+                    resp.put("ok", !msg.startsWith("ERRO:"));
+                    resp.put("message", msg);
+                } else if ("/api/push".equals(path)) {
+                    String msg = pushToPcSync(ctx);
+                    resp.put("ok", !msg.startsWith("ERRO:"));
+                    resp.put("message", msg);
+                } else {
+                    status = "404 Not Found";
+                    resp.put("ok", false);
+                    resp.put("error", "rota desconhecida");
+                }
             }
 
-            byte[] respBytes = resp.toString().getBytes(StandardCharsets.UTF_8);
-            String headers = "HTTP/1.1 200 OK\r\n" +
-                    "Content-Type: application/json; charset=utf-8\r\n" +
-                    "Access-Control-Allow-Origin: *\r\n" +
-                    "Content-Length: " + respBytes.length + "\r\n" +
-                    "Connection: close\r\n\r\n";
-            out.write(headers.getBytes(StandardCharsets.UTF_8));
-            out.write(respBytes);
-            out.flush();
+            writeHttpJson(out, status, resp);
         } catch (Exception ignored) {}
+    }
+
+    private static void writeHttpJson(OutputStream out, String status, JSONObject resp) throws Exception {
+        byte[] respBytes = resp.toString().getBytes(StandardCharsets.UTF_8);
+        String headers = "HTTP/1.1 " + status + "\r\n" +
+                "Content-Type: application/json; charset=utf-8\r\n" +
+                "Content-Length: " + respBytes.length + "\r\n" +
+                "Connection: close\r\n\r\n";
+        out.write(headers.getBytes(StandardCharsets.UTF_8));
+        out.write(respBytes);
+        out.flush();
     }
 
     private static void runUdpListener(Context ctx) {
@@ -206,7 +249,7 @@ public final class LanNode {
                 String text = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
                 try {
                     JSONObject obj = new JSONObject(text);
-                    if ("pc".equals(obj.optString("role"))) {
+                    if ("pc".equals(obj.optString("role")) && (pkt.getAddress().isSiteLocalAddress() || pkt.getAddress().isLoopbackAddress())) {
                         String ip = pkt.getAddress().getHostAddress();
                         String name = obj.optString("name", "PC");
                         int port = obj.optInt("port", Prefs.DEFAULT_PC_PORT);
@@ -298,11 +341,15 @@ public final class LanNode {
         return "127.0.0.1";
     }
 
-    private static JSONObject httpRequest(String urlStr, String method, String jsonBody) throws Exception {
+    private static JSONObject httpRequest(Context ctx, String urlStr, String method, String jsonBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setConnectTimeout(3500);
-        conn.setReadTimeout(4500);
+        conn.setReadTimeout(12000);
         conn.setRequestMethod(method);
+        String token = Prefs.getSyncToken(ctx);
+        if (!token.isEmpty()) {
+            conn.setRequestProperty("X-Sync-Token", token);
+        }
         if (jsonBody != null) {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -333,7 +380,7 @@ public final class LanNode {
             throw new IllegalStateException("PC não encontrado no Wi-Fi. Abra o VlcSyncPC.exe no Windows ou informe o IP do PC.");
         }
         int port = Prefs.getPcPort(ctx);
-        return httpRequest("http://" + ip + ":" + port + "/api/state", "GET", null);
+        return httpRequest(ctx, "http://" + ip + ":" + port + "/api/state", "GET", null);
     }
 
     public static String pullFromPcSync(Context ctx) {
@@ -358,7 +405,7 @@ public final class LanNode {
             JSONObject stopReq = new JSONObject();
             stopReq.put("mode", Prefs.getStopMode(ctx));
             try {
-                httpRequest("http://" + ip + ":" + port + "/api/stop", "POST", stopReq.toString());
+                httpRequest(ctx, "http://" + ip + ":" + port + "/api/stop", "POST", stopReq.toString());
             } catch (Exception ignored) {}
 
             VlcBridge.playQueueOnVlc(ctx, res.files, res.adjustedIndex, posMs);
@@ -395,7 +442,7 @@ public final class LanNode {
             playReq.put("positionMs", local.optLong("positionMs", 0L));
             playReq.put("items", local.optJSONArray("items"));
 
-            JSONObject res = httpRequest("http://" + ip + ":" + port + "/api/play", "POST", playReq.toString());
+            JSONObject res = httpRequest(ctx, "http://" + ip + ":" + port + "/api/play", "POST", playReq.toString());
             if (!res.optBoolean("ok", false)) {
                 return "ERRO: " + res.optString("error", "PC recusou reprodução");
             }
