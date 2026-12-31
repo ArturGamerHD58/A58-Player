@@ -47,7 +47,12 @@ class PlaybackRouter(
             return
         }
         scope.launch {
-            sendPlayToPc(tracks, startIndex, startPosMs)
+            if (sendPlayToPc(tracks, startIndex, startPosMs)) {
+                tracks.getOrNull(startIndex.coerceIn(0, tracks.lastIndex))?.let {
+                    telemetry.record(it.relPath, "START", startPosMs, it.durationMs, "PC")
+                }
+                refreshPcState()
+            }
         }
     }
 
@@ -231,6 +236,43 @@ class PlaybackRouter(
             pcIp = ip,
             errorMessage = null
         )
+    }
+
+    suspend fun fetchPcLibrary(): Result<List<TrackEntity>> = withContext(Dispatchers.IO) {
+        val ip = Prefs.getEffectivePcIp(appContext)
+        if (ip.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("PC não encontrado no Wi-Fi"))
+        }
+        val json = getPc("/api/library")
+            ?: return@withContext Result.failure(IllegalStateException("Sem resposta de $ip"))
+        if (!json.optBoolean("ok", true)) {
+            return@withContext Result.failure(
+                IllegalStateException(json.optString("error", "Erro ao listar biblioteca do PC"))
+            )
+        }
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        val root = Prefs.getMusicRoot(appContext).trimEnd('/', '\\')
+        val out = mutableListOf<TrackEntity>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val rel = o.optString("relPath", "")
+            val file = o.optString("fileName", "")
+            val effectiveRel = rel.ifBlank { file }
+            val title = o.optString("title", file.substringBeforeLast('.', file))
+            val folder = o.optString("folder", "")
+            out.add(
+                TrackEntity(
+                    relPath = effectiveRel,
+                    localPath = "$root/$effectiveRel",
+                    fileName = file,
+                    title = title,
+                    artist = folder.ifBlank { "Biblioteca PC" },
+                    album = folder.ifBlank { "PC" },
+                    folder = folder
+                )
+            )
+        }
+        Result.success(out)
     }
 
     private fun sendPlayToPc(tracks: List<TrackEntity>, startIndex: Int, startPosMs: Long): Boolean {

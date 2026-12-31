@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">A+Musicas VLC Sync</string>
+    <string name="app_name">A58 Player</string>
     <string name="listener_label">A+Musicas VLC Sync (Sessão VLC)</string>
     <string name="tile_pull">Puxar VLC do PC</string>
     <string name="tile_push">Enviar p/ VLC PC</string>
