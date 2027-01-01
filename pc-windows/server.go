@@ -383,7 +383,12 @@ func (s *AppState) buildMux() *http.ServeMux {
 			if strings.TrimSpace(incoming.MusicRoot) != "" {
 				s.cfg.MusicRoot = strings.TrimSpace(incoming.MusicRoot)
 			}
-			if tok := strings.TrimSpace(incoming.SyncToken); len(tok) >= 6 {
+			if tok := strings.TrimSpace(incoming.SyncToken); tok != "" {
+				if len(tok) < 4 {
+					s.mu.Unlock()
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "o Token/PIN precisa ter pelo menos 4 caracteres"})
+					return
+				}
 				s.cfg.SyncToken = tok
 			}
 			if incoming.StopMode == "pause" || incoming.StopMode == "close" {
@@ -554,6 +559,43 @@ func (s *AppState) buildMux() *http.ServeMux {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/remote/clear", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		if err := s.remoteClearQueue(); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	mux.HandleFunc("/api/remote/remove", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requirePeerAuth(w, r) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "use POST"})
+			return
+		}
+		var req struct {
+			Index int `json:"index"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := s.remoteRemoveIndex(req.Index); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "index": req.Index})
 	})
 
 	mux.HandleFunc("/api/library", func(w http.ResponseWriter, r *http.Request) {

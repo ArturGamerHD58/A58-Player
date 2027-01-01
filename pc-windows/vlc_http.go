@@ -356,6 +356,29 @@ func (s *AppState) remotePrev() error {
 	return err
 }
 
+func (s *AppState) remoteClearQueue() error {
+	_, _ = s.vlcRequest("/requests/status.json?command=pl_stop", 900*time.Millisecond)
+	_, err := s.vlcRequest("/requests/status.json?command=pl_empty", 900*time.Millisecond)
+	return err
+}
+
+func (s *AppState) remoteRemoveIndex(idx int) error {
+	plRaw, err := s.vlcRequest("/requests/playlist.json", 1200*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	var plRoot vlcPlaylistNode
+	if err := json.Unmarshal(plRaw, &plRoot); err != nil {
+		return err
+	}
+	leaves := collectPlaylistLeaves(plRoot)
+	if idx < 0 || idx >= len(leaves) {
+		return fmt.Errorf("índice inválido: %d (fila tem %d itens)", idx, len(leaves))
+	}
+	_, err = s.vlcRequest("/requests/status.json?command=pl_delete&id="+url.QueryEscape(leaves[idx].ID), 1200*time.Millisecond)
+	return err
+}
+
 func (s *AppState) remoteSeek(posMs int64) error {
 	if posMs < 0 {
 		posMs = 0

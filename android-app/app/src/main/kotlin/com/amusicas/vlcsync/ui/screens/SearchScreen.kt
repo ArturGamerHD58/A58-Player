@@ -109,6 +109,7 @@ fun SearchScreen(
     currentTrackRelPath: String?,
     outputTarget: OutputTarget,
     onPlayTracks: (List<TrackEntity>, Int) -> Unit,
+    onPlaySingleTrack: (TrackEntity) -> Unit = { track -> onPlayTracks(listOf(track), 0) },
     onPlayGenre: (String) -> Unit,
     onPlayPlaylist: (PlaylistEntity) -> Unit,
     onEditTags: (TrackEntity) -> Unit,
@@ -352,7 +353,7 @@ fun SearchScreen(
                             TrackListItem(
                                 track = track,
                                 isCurrent = track.relPath == currentTrackRelPath,
-                                onClick = { onPlayTracks(sortedAllTracks, globalIdx) },
+                                onClick = { onPlaySingleTrack(track) },
                                 onEditTags = { onEditTags(track) },
                                 onAddToPlaylist = { onAddToPlaylist(track) }
                             )
@@ -477,7 +478,7 @@ fun SearchScreen(
                         TrackListItem(
                             track = track,
                             isCurrent = track.relPath == currentTrackRelPath,
-                            onClick = { onPlayTracks(matchedTracks, index) },
+                            onClick = { onPlaySingleTrack(track) },
                             onEditTags = { onEditTags(track) },
                             onAddToPlaylist = { onAddToPlaylist(track) }
                         )

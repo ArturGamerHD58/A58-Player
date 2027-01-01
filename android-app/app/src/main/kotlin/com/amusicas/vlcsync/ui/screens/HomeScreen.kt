@@ -68,6 +68,7 @@ fun HomeScreen(
     scanStatusMessage: String?,
     onSelectGenre: (String) -> Unit,
     onPlayTracks: (List<TrackEntity>, Int) -> Unit,
+    onPlaySingleTrack: (TrackEntity) -> Unit = { track -> onPlayTracks(listOf(track), 0) },
     onEditTags: (TrackEntity) -> Unit,
     onAddToPlaylist: (TrackEntity) -> Unit,
     onRefreshRecommendations: () -> Unit,
@@ -157,7 +158,7 @@ fun HomeScreen(
                             MostPlayedCard(
                                 track = track,
                                 isCurrent = track.relPath == currentTrackRelPath,
-                                onClick = { onPlayTracks(mostPlayedTracks, index) }
+                                onClick = { onPlaySingleTrack(track) }
                             )
                         }
                     }
@@ -225,7 +226,7 @@ fun HomeScreen(
                                 TrackListItem(
                                     track = track,
                                     isCurrent = track.relPath == currentTrackRelPath,
-                                    onClick = { onPlayTracks(genreTracks, index) },
+                                    onClick = { onPlaySingleTrack(track) },
                                     onEditTags = { onEditTags(track) },
                                     onAddToPlaylist = { onAddToPlaylist(track) }
                                 )
@@ -258,7 +259,7 @@ fun HomeScreen(
                 TrackListItem(
                     track = track,
                     isCurrent = track.relPath == currentTrackRelPath,
-                    onClick = { onPlayTracks(recommendedTracks, index) },
+                    onClick = { onPlaySingleTrack(track) },
                     onEditTags = { onEditTags(track) },
                     onAddToPlaylist = { onAddToPlaylist(track) }
                 )

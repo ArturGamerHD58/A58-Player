@@ -266,6 +266,10 @@ class A58ViewModel(application: Application) : AndroidViewModel(application) {
         router.playTracks(tracks, startIndex)
     }
 
+    fun playOrAppendTrack(track: TrackEntity) {
+        router.playOrAppendTrack(track)
+    }
+
     fun playGenre(genre: String) {
         viewModelScope.launch {
             val list = trackDao.getTracksByGenre(genre)

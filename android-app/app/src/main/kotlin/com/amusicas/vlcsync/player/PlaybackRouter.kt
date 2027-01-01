@@ -56,6 +56,25 @@ class PlaybackRouter(
         }
     }
 
+    /**
+     * Plays a single track by jumping to it if already in the current queue,
+     * or appending it to the current queue and playing it (never dumps the whole library).
+     */
+    fun playOrAppendTrack(track: TrackEntity) {
+        val currentQueue = if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.state.value.queue
+        } else {
+            _pcState.value.queue
+        }
+        val existingIdx = currentQueue.indexOfFirst { it.relPath.equals(track.relPath, ignoreCase = true) }
+        if (existingIdx >= 0) {
+            jumpToQueueIndex(existingIdx)
+            return
+        }
+        val updated = currentQueue + track
+        playTracks(updated, updated.lastIndex, 0L)
+    }
+
     fun togglePlayPause() {
         if (_outputTarget.value == OutputTarget.PHONE) {
             localEngine.togglePlayPause()
@@ -120,21 +139,14 @@ class PlaybackRouter(
         }
         val s = _pcState.value
         if (index !in s.queue.indices) return
-        val newQueue = s.queue.toMutableList().apply { removeAt(index) }
-        if (newQueue.isEmpty()) {
+        if (s.queue.size <= 1) {
             clearQueue()
             return
         }
-        val newIdx = when {
-            index < s.currentIndex -> s.currentIndex - 1
-            index == s.currentIndex -> index.coerceAtMost(newQueue.lastIndex)
-            else -> s.currentIndex
-        }
-        val startPos = if (index == s.currentIndex) 0L else s.positionMs
         scope.launch {
-            if (sendPlayToPc(newQueue, newIdx, startPos)) {
-                refreshPcState()
-            }
+            val body = JSONObject().put("index", index).toString()
+            postPc("/api/remote/remove", body)
+            refreshPcState()
         }
     }
 
@@ -143,7 +155,7 @@ class PlaybackRouter(
             localEngine.clearQueue()
         } else {
             scope.launch {
-                postPc("/api/stop", JSONObject().put("mode", Prefs.getStopMode(appContext)).toString())
+                postPc("/api/remote/clear", "{}")
                 _pcState.value = _pcState.value.copy(
                     isPlaying = false,
                     queue = emptyList(),
@@ -151,6 +163,7 @@ class PlaybackRouter(
                     positionMs = 0L,
                     durationMs = 0L
                 )
+                refreshPcState()
             }
         }
     }
@@ -218,7 +231,9 @@ class PlaybackRouter(
             }
             return@withContext ok
         } else {
-            val stateJson = getPc("/api/state") ?: return@withContext false
+            // Always allow switching back to PHONE, even if PC is offline or has an empty queue
+            _outputTarget.value = OutputTarget.PHONE
+            val stateJson = getPc("/api/state") ?: return@withContext true
             val itemsArr = stateJson.optJSONArray("items") ?: JSONArray()
             val idx = stateJson.optInt("currentIndex", 0)
             val posMs = stateJson.optLong("positionMs", 0L)
@@ -234,9 +249,8 @@ class PlaybackRouter(
                     title = f.name.substringBeforeLast('.', f.name)
                 )
             }
-            if (tracks.isEmpty()) return@withContext false
+            if (tracks.isEmpty()) return@withContext true
             postPc("/api/stop", JSONObject().put("mode", Prefs.getStopMode(appContext)).toString())
-            _outputTarget.value = OutputTarget.PHONE
             tracks.getOrNull(resolved.adjustedIndex)?.let {
                 telemetry.record(it.relPath, "HANDOFF_TO_PHONE", posMs, it.durationMs, "PHONE")
             }
@@ -331,8 +345,23 @@ class PlaybackRouter(
             .put("currentIndex", startIndex)
             .put("positionMs", startPosMs)
             .put("items", items)
-        val res = postPc("/api/play", req.toString()) ?: return false
-        return res.optBoolean("ok", false)
+        val res = postPc("/api/play", req.toString())
+        if (res == null) {
+            _pcState.value = _pcState.value.copy(
+                pcConnected = false,
+                errorMessage = "Não foi possível conectar ao PC (verifique IP e Wi-Fi)"
+            )
+            return false
+        }
+        val ok = res.optBoolean("ok", false)
+        if (!ok) {
+            _pcState.value = _pcState.value.copy(
+                errorMessage = res.optString("error", "PC recusou reprodução (verifique o Token X-Sync-Token)")
+            )
+        } else {
+            _pcState.value = _pcState.value.copy(pcConnected = true, errorMessage = null)
+        }
+        return ok
     }
 
     private fun parseMediaItems(arr: JSONArray): List<TrackEntity> {
