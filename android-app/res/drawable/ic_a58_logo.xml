@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+
+    <!-- Hair & top isometric block -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF7A00"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M4,19 L57,7 L95,25 L95,41 L89,42 L89,51 L81,53 L81,38 L75,40 L75,61 L68,63 L68,56 L55,60 L55,53 L49,55 L49,62 L41,64 L36,61 L36,53 L32,51 L32,59 L22,52 L22,45 L19,43 L19,56 L13,53 L13,39 L11,38 L11,33 L10,33 L10,51 L4,47 Z" />
+
+    <!-- Lower face / cube base -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF7A00"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M13,53 L13,70 L43,90 L86,76 L88,51" />
+
+    <!-- Left eye -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF7A00"
+        android:strokeWidth="3.0"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M49,65 L60,61 L60,68 L49,72 Z" />
+
+    <!-- Right eye -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF7A00"
+        android:strokeWidth="3.0"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M75,57 L81,55 L81,62 L70,65 L70,62" />
+</vector>

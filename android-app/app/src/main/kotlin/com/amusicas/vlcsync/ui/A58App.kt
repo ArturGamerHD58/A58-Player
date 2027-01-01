@@ -187,17 +187,23 @@ fun A58App(
                 }
             }
 
-            // Mini-player fixed right above the bottom navigation bar
-            MiniPlayerBar(
-                state = activeState,
-                onExpand = { viewModel.openNowPlaying() },
-                onTogglePlayPause = viewModel::togglePlayPause,
-                onNext = viewModel::next,
-                onPrev = viewModel::prev,
-                onSeekTo = viewModel::seekTo,
-                onToggleShuffle = viewModel::toggleShuffle,
-                onCycleRepeat = viewModel::cycleRepeatMode
-            )
+            // Mini-player only appears when a track is loaded/playing
+            AnimatedVisibility(
+                visible = activeState.currentTrack != null,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            ) {
+                MiniPlayerBar(
+                    state = activeState,
+                    onExpand = { viewModel.openNowPlaying() },
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onNext = viewModel::next,
+                    onPrev = viewModel::prev,
+                    onSeekTo = viewModel::seekTo,
+                    onToggleShuffle = viewModel::toggleShuffle,
+                    onCycleRepeat = viewModel::cycleRepeatMode
+                )
+            }
 
             A58BottomNavBar(
                 selectedTab = selectedTab,
@@ -226,6 +232,9 @@ fun A58App(
                 onCycleRepeat = viewModel::cycleRepeatMode,
                 onSetPcVolume = viewModel::setPcVolume,
                 onJumpToQueueIndex = viewModel::jumpToQueueIndex,
+                onRemoveFromQueue = viewModel::removeFromQueue,
+                onClearQueue = viewModel::clearQueue,
+                onAddToPlaylist = viewModel::openAddToPlaylist,
                 onEditCurrentTrackTags = viewModel::openGenreEditor
             )
         }

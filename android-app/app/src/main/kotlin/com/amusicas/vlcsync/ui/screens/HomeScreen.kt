@@ -286,6 +286,7 @@ private fun MostPlayedCard(
             Box {
                 TrackArtworkTile(
                     seedKey = track.album.ifBlank { track.title },
+                    localPath = track.localPath,
                     size = 122.dp,
                     cornerRadius = 11.dp,
                     isPlaying = isCurrent

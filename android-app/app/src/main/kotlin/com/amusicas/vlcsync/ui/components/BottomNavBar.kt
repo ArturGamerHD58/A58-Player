@@ -36,10 +36,10 @@ import androidx.compose.ui.unit.dp
 import com.amusicas.vlcsync.player.OutputTarget
 import com.amusicas.vlcsync.ui.theme.A58Blue
 import com.amusicas.vlcsync.ui.theme.A58Border
+import com.amusicas.vlcsync.ui.theme.A58BottomNavBg
 import com.amusicas.vlcsync.ui.theme.A58Orange
 import com.amusicas.vlcsync.ui.theme.A58PlayerTheme
 import com.amusicas.vlcsync.ui.theme.A58Success
-import com.amusicas.vlcsync.ui.theme.A58SurfaceDim
 import com.amusicas.vlcsync.ui.theme.A58TextPrimary
 import com.amusicas.vlcsync.ui.theme.A58TextSecondary
 import com.amusicas.vlcsync.ui.theme.A58Tokens
@@ -61,7 +61,7 @@ fun A58BottomNavBar(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = A58SurfaceDim
+        color = A58BottomNavBg
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             HorizontalDivider(color = A58Border, thickness = 1.dp)

@@ -1,6 +1,7 @@
 package com.amusicas.vlcsync.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -42,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,11 +52,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.amusicas.vlcsync.R
+import com.amusicas.vlcsync.data.TrackArtworkCache
 import com.amusicas.vlcsync.data.db.PlaylistEntity
 import com.amusicas.vlcsync.data.db.TrackEntity
 import com.amusicas.vlcsync.ui.theme.A58ArtworkPalette
@@ -92,36 +101,34 @@ fun A58LogoMark(
     modifier: Modifier = Modifier,
     size: Dp = 36.dp
 ) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(A58Orange, Color(0xFFFF5500))
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.PlayArrow,
-            contentDescription = "A58 Player Logo",
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.62f)
-        )
-    }
+    Image(
+        painter = painterResource(id = R.drawable.ic_a58_logo),
+        contentDescription = "A58 Player Logo",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size)
+    )
 }
 
 @Composable
 fun TrackArtworkTile(
     seedKey: String,
     modifier: Modifier = Modifier,
+    localPath: String? = null,
     size: Dp = 48.dp,
     cornerRadius: Dp = 10.dp,
     isPlaying: Boolean = false
 ) {
     val accent = accentColorForKey(seedKey)
+    val isPreview = LocalInspectionMode.current
+    val artworkBitmap by produceState(
+        initialValue = if (isPreview) null else TrackArtworkCache.getCached(localPath),
+        key1 = localPath
+    ) {
+        if (!isPreview && !localPath.isNullOrBlank()) {
+            value = TrackArtworkCache.load(localPath)
+        }
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -141,12 +148,37 @@ fun TrackArtworkTile(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
-            contentDescription = null,
-            tint = if (isPlaying) A58Orange else accent,
-            modifier = Modifier.size(size * 0.48f)
-        )
+        val bmp = artworkBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = A58Orange,
+                        modifier = Modifier.size(size * 0.42f)
+                    )
+                }
+            }
+        } else {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = if (isPlaying) A58Orange else accent,
+                modifier = Modifier.size(size * 0.48f)
+            )
+        }
     }
 }
 
@@ -177,6 +209,7 @@ fun TrackListItem(
         ) {
             TrackArtworkTile(
                 seedKey = track.album.ifBlank { track.title },
+                localPath = track.localPath,
                 size = 44.dp,
                 isPlaying = isCurrent
             )

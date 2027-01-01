@@ -111,6 +111,7 @@ fun MiniPlayerBar(
             ) {
                 TrackArtworkTile(
                     seedKey = track?.album?.ifBlank { track.title } ?: "A58",
+                    localPath = track?.localPath,
                     size = 40.dp,
                     cornerRadius = 9.dp,
                     isPlaying = state.isPlaying

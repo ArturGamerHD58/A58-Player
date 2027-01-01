@@ -2,12 +2,13 @@ package com.amusicas.vlcsync.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Core A58 Player dark minimalist palette (Spotify + YouTube Music inspired)
-val A58Background = Color(0xFF0F1117)
-val A58SurfaceDim = Color(0xFF131722)
-val A58Surface = Color(0xFF181C26)
-val A58SurfaceElevated = Color(0xFF202634)
-val A58Border = Color(0xFF2A3142)
+// Core A58 Player dark minimalist palette (Pure OLED black + darker player/nav surfaces)
+val A58Background = Color(0xFF000000)
+val A58BottomNavBg = Color(0xFF040607)
+val A58SurfaceDim = Color(0xFF0D1014)
+val A58Surface = Color(0xFF10131A)
+val A58SurfaceElevated = Color(0xFF171B24)
+val A58Border = Color(0xFF151A23)
 
 val A58Orange = Color(0xFFFF7A00)
 val A58OrangeSoft = Color(0x26FF7A00)

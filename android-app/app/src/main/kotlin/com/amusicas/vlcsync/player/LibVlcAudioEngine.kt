@@ -218,6 +218,53 @@ class LibVlcAudioEngine(
         startCurrentTrack(0L)
     }
 
+    fun removeFromQueue(index: Int) {
+        val s = _state.value
+        if (index !in s.queue.indices) return
+        val newQueue = s.queue.toMutableList().apply { removeAt(index) }
+        if (newQueue.isEmpty()) {
+            clearQueue()
+            return
+        }
+        when {
+            index < s.currentIndex -> {
+                _state.value = s.copy(
+                    queue = newQueue,
+                    currentIndex = s.currentIndex - 1
+                )
+            }
+            index == s.currentIndex -> {
+                val nextIdx = index.coerceAtMost(newQueue.lastIndex)
+                val wasPlaying = s.isPlaying
+                _state.value = s.copy(
+                    queue = newQueue,
+                    currentIndex = nextIdx,
+                    positionMs = 0L
+                )
+                if (wasPlaying) {
+                    startCurrentTrack(0L)
+                } else {
+                    mediaPlayer?.stop()
+                }
+            }
+            else -> {
+                _state.value = s.copy(queue = newQueue)
+            }
+        }
+    }
+
+    fun clearQueue() {
+        mediaPlayer?.stop()
+        _state.value = _state.value.copy(
+            isPlaying = false,
+            queue = emptyList(),
+            currentIndex = 0,
+            positionMs = 0L,
+            durationMs = 0L,
+            errorMessage = null
+        )
+    }
+
     fun setShuffle(enabled: Boolean) {
         _state.value = _state.value.copy(shuffle = enabled)
     }

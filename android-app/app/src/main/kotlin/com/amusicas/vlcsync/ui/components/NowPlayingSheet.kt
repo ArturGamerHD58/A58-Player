@@ -24,9 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
@@ -44,7 +47,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -67,6 +74,8 @@ import com.amusicas.vlcsync.ui.theme.A58Background
 import com.amusicas.vlcsync.ui.theme.A58Blue
 import com.amusicas.vlcsync.ui.theme.A58BlueSoft
 import com.amusicas.vlcsync.ui.theme.A58Border
+import com.amusicas.vlcsync.ui.theme.A58Danger
+import com.amusicas.vlcsync.ui.theme.A58DangerSoft
 import com.amusicas.vlcsync.ui.theme.A58Orange
 import com.amusicas.vlcsync.ui.theme.A58OrangeSoft
 import com.amusicas.vlcsync.ui.theme.A58PlayerTheme
@@ -89,6 +98,9 @@ fun NowPlayingSheet(
     onCycleRepeat: () -> Unit,
     onSetPcVolume: (Int) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
+    onRemoveFromQueue: (Int) -> Unit,
+    onClearQueue: () -> Unit,
+    onAddToPlaylist: (TrackEntity) -> Unit,
     onEditCurrentTrackTags: (TrackEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -181,6 +193,7 @@ fun NowPlayingSheet(
                 ) {
                     TrackArtworkTile(
                         seedKey = track?.album?.ifBlank { track.title } ?: "A58",
+                        localPath = track?.localPath,
                         size = 220.dp,
                         cornerRadius = 22.dp,
                         isPlaying = state.isPlaying
@@ -402,24 +415,56 @@ fun NowPlayingSheet(
                 }
             }
 
-            // Queue header
+            // Queue header + Clear Queue button
             item(key = "queue_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HorizontalDivider(color = A58Border)
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Fila de Reprodução (${state.queue.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = A58TextPrimary
+                            )
+                        }
+                        if (state.queue.isNotEmpty()) {
+                            TextButton(
+                                onClick = onClearQueue,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Limpar fila",
+                                    tint = A58Danger,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Limpar fila",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = A58Danger
+                                )
+                            }
+                        }
+                    }
+                    if (state.queue.isNotEmpty()) {
                         Text(
-                            text = "Fila de Reprodução (${state.queue.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = A58TextPrimary
+                            text = "Arraste → para remover da fila • Arraste ← para adicionar à playlist",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = A58TextSecondary
                         )
                     }
                 }
@@ -436,60 +481,134 @@ fun NowPlayingSheet(
             } else {
                 itemsIndexed(state.queue, key = { idx, t -> "${idx}_${t.relPath}" }) { index, itemTrack ->
                     val active = index == state.currentIndex
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onJumpToQueueIndex(index) },
-                        color = if (active) accent.copy(alpha = 0.16f) else A58Surface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.55f) else A58Border)
+                    val dismissState = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { value ->
+                            when (value) {
+                                SwipeToDismissBoxValue.StartToEnd -> {
+                                    onRemoveFromQueue(index)
+                                    true
+                                }
+                                SwipeToDismissBoxValue.EndToStart -> {
+                                    onAddToPlaylist(itemTrack)
+                                    false
+                                }
+                                SwipeToDismissBoxValue.Settled -> false
+                            }
+                        }
+                    )
+
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        backgroundContent = {
+                            val dir = dismissState.dismissDirection
+                            val isRemove = dir == SwipeToDismissBoxValue.StartToEnd
+                            val isAddPlaylist = dir == SwipeToDismissBoxValue.EndToStart
+                            val bgColor = when {
+                                isRemove -> A58DangerSoft
+                                isAddPlaylist -> A58OrangeSoft
+                                else -> Color.Transparent
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(bgColor)
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = if (isRemove) Alignment.CenterStart else Alignment.CenterEnd
+                            ) {
+                                if (isRemove) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Delete,
+                                            contentDescription = "Remover da fila",
+                                            tint = A58Danger,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = "Remover",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = A58Danger
+                                        )
+                                    }
+                                } else if (isAddPlaylist) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Playlist",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = A58Orange
+                                        )
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                            contentDescription = "Adicionar à playlist",
+                                            tint = A58Orange,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     ) {
-                        Row(
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onJumpToQueueIndex(index) },
+                            color = if (active) accent.copy(alpha = 0.16f) else A58Surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.55f) else A58Border)
                         ) {
-                            if (active) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GraphicEq,
-                                    contentDescription = "Tocando",
-                                    tint = accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = "${index + 1}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = A58TextSecondary,
-                                    modifier = Modifier.width(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = itemTrack.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (active) accent else A58TextPrimary,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = itemTrack.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = A58TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (itemTrack.durationMs > 0L) {
-                                Text(
-                                    text = formatDurationMs(itemTrack.durationMs),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = A58TextSecondary
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = "Tocando",
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "${index + 1}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = A58TextSecondary,
+                                        modifier = Modifier.width(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = itemTrack.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (active) accent else A58TextPrimary,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = itemTrack.artist,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = A58TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (itemTrack.durationMs > 0L) {
+                                    Text(
+                                        text = formatDurationMs(itemTrack.durationMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = A58TextSecondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -516,6 +635,9 @@ private fun NowPlayingPcPreview() {
             onCycleRepeat = {},
             onSetPcVolume = {},
             onJumpToQueueIndex = {},
+            onRemoveFromQueue = {},
+            onClearQueue = {},
+            onAddToPlaylist = {},
             onEditCurrentTrackTags = {}
         )
     }

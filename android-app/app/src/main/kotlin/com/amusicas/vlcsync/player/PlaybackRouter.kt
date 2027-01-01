@@ -113,6 +113,48 @@ class PlaybackRouter(
         }
     }
 
+    fun removeFromQueue(index: Int) {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.removeFromQueue(index)
+            return
+        }
+        val s = _pcState.value
+        if (index !in s.queue.indices) return
+        val newQueue = s.queue.toMutableList().apply { removeAt(index) }
+        if (newQueue.isEmpty()) {
+            clearQueue()
+            return
+        }
+        val newIdx = when {
+            index < s.currentIndex -> s.currentIndex - 1
+            index == s.currentIndex -> index.coerceAtMost(newQueue.lastIndex)
+            else -> s.currentIndex
+        }
+        val startPos = if (index == s.currentIndex) 0L else s.positionMs
+        scope.launch {
+            if (sendPlayToPc(newQueue, newIdx, startPos)) {
+                refreshPcState()
+            }
+        }
+    }
+
+    fun clearQueue() {
+        if (_outputTarget.value == OutputTarget.PHONE) {
+            localEngine.clearQueue()
+        } else {
+            scope.launch {
+                postPc("/api/stop", JSONObject().put("mode", Prefs.getStopMode(appContext)).toString())
+                _pcState.value = _pcState.value.copy(
+                    isPlaying = false,
+                    queue = emptyList(),
+                    currentIndex = 0,
+                    positionMs = 0L,
+                    durationMs = 0L
+                )
+            }
+        }
+    }
+
     fun setShuffle(enabled: Boolean) {
         if (_outputTarget.value == OutputTarget.PHONE) {
             localEngine.setShuffle(enabled)

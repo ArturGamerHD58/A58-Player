@@ -29,6 +29,8 @@ object VlcSwitchRuntime {
         private set
     lateinit var router: PlaybackRouter
         private set
+    lateinit var mediaSessionController: MediaSessionController
+        private set
 
     fun init(context: Context) {
         if (initialized) return
@@ -42,6 +44,7 @@ object VlcSwitchRuntime {
             recommendations = LocalAffinityRecommender(database)
             audioEngine = LibVlcAudioEngine(appCtx, telemetrySink)
             router = PlaybackRouter(appCtx, audioEngine, telemetrySink)
+            mediaSessionController = MediaSessionController(appCtx, router, audioEngine)
             initialized = true
         }
     }

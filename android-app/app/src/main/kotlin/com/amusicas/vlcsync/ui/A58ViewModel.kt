@@ -296,6 +296,15 @@ class A58ViewModel(application: Application) : AndroidViewModel(application) {
     fun seekTo(positionMs: Long) = router.seekTo(positionMs)
     fun jumpToQueueIndex(index: Int) = router.jumpToQueueIndex(index)
 
+    fun removeFromQueue(index: Int) {
+        router.removeFromQueue(index)
+    }
+
+    fun clearQueue() {
+        router.clearQueue()
+        _isNowPlayingOpen.value = false
+    }
+
     fun toggleShuffle() {
         router.setShuffle(!activePlaybackState.value.shuffle)
     }
