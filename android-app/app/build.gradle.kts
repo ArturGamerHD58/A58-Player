@@ -30,9 +30,25 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ks = file("../release.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = System.getenv("A58_KS_PASS") ?: "vlcsync123"
+                keyAlias = System.getenv("A58_KEY_ALIAS") ?: "vlcsync"
+                keyPassword = System.getenv("A58_KEY_PASS") ?: "vlcsync123"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            val relSign = signingConfigs.findByName("release")
+            if (relSign?.storeFile?.exists() == true) {
+                signingConfig = relSign
+            }
         }
     }
 
@@ -64,6 +80,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
